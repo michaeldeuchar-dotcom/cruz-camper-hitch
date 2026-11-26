@@ -24,6 +24,7 @@ canvas{display:block;width:100%;height:100%}
 .col{display:flex;flex-direction:column;gap:var(--g);justify-content:flex-end}
 #L{background:#e33}#R{background:#16a34a}
 #H{background:#ff8c00}#E{background:#f59e0b;color:#1a1a40}#K{background:#8a2be2}
+#SU,#SD{width:calc(var(--s)*.64);height:calc(var(--s)*.64);font-size:calc(var(--s)*.145);border-width:4px;background:#0ea5e9;box-shadow:0 4px 0 rgba(0,0,0,.35)}
 #turn{display:none;position:fixed;inset:0;z-index:99998;background:#1a1a40;color:#ffd400;font-weight:900;font-size:34px;text-align:center;align-items:center;justify-content:center;flex-direction:column;padding:30px}
 @media (orientation:portrait){#turn{display:flex}.pad{display:none}}
 #hud{position:fixed;top:calc(12px + env(safe-area-inset-top));left:0;right:0;text-align:center;color:#ffd400;font-size:clamp(18px,3.8vw,28px);font-weight:900;-webkit-text-stroke:1px #1a1a40;text-shadow:0 2px 0 #1a1a40,0 3px 6px #000;pointer-events:none;z-index:6;padding:0 140px}
@@ -34,9 +35,14 @@ body.overlay .pad{display:none!important}
 </style>
 </head>
 <body class="overlay">
+<!-- STEER_LANES_UPDOWN_V1 -->
 <canvas id="c"></canvas>
 <div id="hud"></div>
 <div class="pad" id="lp">
+  <div class="col">
+    <div class="btn" id="SU">STEER ▲</div>
+    <div class="btn" id="SD">STEER ▼</div>
+  </div>
   <div class="btn" id="L">◀ BACK</div>
   <div class="btn" id="R">GO ▶</div>
 </div>
@@ -51,7 +57,7 @@ body.overlay .pad{display:none!important}
 <div class="ov" id="title">
   <div id="tname">Cruz's Camper Hitch</div>
   <div style="font-size:clamp(40px,10vw,72px)">🛻 🚐 💛</div>
-  <div style="font-size:clamp(16px,3.2vw,24px);color:#1a1a40;max-width:640px">Back the truck up so the hitch meets the camper tongue. Hook up and tow!</div>
+  <div style="font-size:clamp(16px,3.2vw,24px);color:#1a1a40;max-width:640px">Back the truck up so the hitch meets the camper tongue. Steer up and down the road, hook up, and tow!</div>
   <button class="bigbtn" id="play" type="button">PLAY ▶</button>
 </div>
 <script>
@@ -61,84 +67,95 @@ const canvas=document.getElementById('c');
 const ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
 const hud=$('hud');
-const K={l:0,r:0};
+const K={l:0,r:0,u:0,d:0};
 let W=0,H=0,dpr=1,started=false,t0=0,last=0;
 let camX=0,msg='',msgT=0,confetti=[];
-let mode='truck'; // truck | foot
+let mode='truck'; // truck | foot | atv
 
 const GROUND=0;
 const WORLD_L=-200, WORLD_R=2400;
+const ZMIN=0.12, ZMAX=0.9;
 
 const truck={
-  x:720, v:0, ang:0,
-  w:220, h:92,
-  hitchOff:8, // from rear (left) bumper, ball is at rear bottom
-  wheelR:22
+  x:720, z:0.48, v:0, ang:0, steer:0,
+  w:220, h:92, wheelR:22
 };
 const camper={
-  x:280, v:0, ang:0, hitched:false,
+  x:280, z:0.48, v:0, ang:0, hitched:false,
   bodyW:210, h:100, tongue:70, wheelR:20
 };
-const cruz={x:720, v:0};
+const atv={
+  x:1080, z:0.72, v:0, ang:0, steer:0,
+  w:86, h:40, wheelR:14
+};
+const cruz={x:720, z:0.48, v:0, zv:0};
 
 const friends=[
-  {name:'Sunny',x:80,color:'#ffd400',shirt:'#ff8c00',lines:['Hi Cruz! ☀️','Want to play?','Nice truck!'],wave:0,follow:0,home:80,place:'yard'},
-  {name:'Pip',x:210,color:'#ff9ec8',shirt:'#e11d8f',lines:['Come in! 🏠','I made snacks!','Hi friend!'],wave:0,follow:0,home:210,place:'door'},
-  {name:'Max',x:980,color:'#7dd3fc',shirt:'#16a34a',lines:['Cool camper! 🚐','Hook it up!','Let us go!'],wave:0,follow:0,home:980,place:'vehicles'}
+  {name:'Sunny',x:80,z:0.08,color:'#ffd400',shirt:'#ff8c00',lines:['Hi Cruz! ☀️','Want to play?','Nice truck!'],wave:0,follow:0,home:80,homeZ:0.08,place:'yard'},
+  {name:'Pip',x:210,z:0.02,color:'#ff9ec8',shirt:'#e11d8f',lines:['Come in! 🏠','I made snacks!','Hi friend!'],wave:0,follow:0,home:210,homeZ:0.02,place:'door'},
+  {name:'Max',x:980,z:0.22,color:'#7dd3fc',shirt:'#16a34a',lines:['Cool camper! 🚐','Hook it up!','Let us go!'],wave:0,follow:0,home:980,homeZ:0.22,place:'vehicles'}
 ];
 let talkFriend=null,bubbleT=0,bubbleTxt='';
 
 function hitchX(){return truck.x-truck.w/2-4}
-function hitchY(){return GROUND+6}
 function couplerX(){return camper.x+camper.bodyW/2+camper.tongue}
-function couplerY(){return GROUND+8}
-function hitchDist(){return Math.abs(hitchX()-couplerX())}
-function nearHitch(max=46){return !camper.hitched && hitchDist()<max && Math.abs((truck.x)-(camper.x))<400}
-function footX(){return mode==='foot'?cruz.x:truck.x}
+function hitchDist(){return Math.hypot(hitchX()-couplerX(), (truck.z-camper.z)*220)}
+function nearHitch(max=46){return !camper.hitched && hitchDist()<max}
+function footX(){return mode==='foot'?cruz.x:(mode==='atv'?atv.x:truck.x)}
+function footZ(){return mode==='foot'?cruz.z:(mode==='atv'?atv.z:truck.z)}
+function activeVeh(){return mode==='atv'?atv:truck}
 
 function say(t,sec=2.6){msg=t;msgT=sec}
 function celebrate(){
   say('Hooked up! 🎉',3);
   for(let i=0;i<28;i++){
-    confetti.push({x:hitchX(),y:GROUND-80,vx:(Math.random()-0.5)*8,vy:-4-Math.random()*6,life:1.2+Math.random(),c:['#ffd400','#ff4d6d','#2a7de1','#16a34a','#fff'][i%5],s:6+Math.random()*6});
+    confetti.push({x:hitchX(),z:truck.z,y:80,vx:(Math.random()-0.5)*8,vy:-4-Math.random()*6,life:1.2+Math.random(),c:['#ffd400','#ff4d6d','#2a7de1','#16a34a','#fff'][i%5],s:6+Math.random()*6});
   }
 }
 
 function hitchToggle(){
-  if(mode!=='truck'){say('Hop in the truck first! 🛻');return}
+  if(mode!=='truck'){say(mode==='atv'?'Hop in the truck to hitch! 🛻':'Hop in the truck first! 🛻');return}
   if(camper.hitched){
     camper.hitched=false;camper.v=0;
     say('Unhooked! Try again! 👍',2.4);
     return;
   }
-  if(nearHitch(52)){
+  if(nearHitch(58)){
     camper.hitched=true;
     camper.x=hitchX()-camper.bodyW/2-camper.tongue;
+    camper.z=truck.z;
     celebrate();
   }else{
-    say('Back up to the camper tongue! 🔗',2.2);
+    say('Line up the hitch and tongue! 🔗',2.2);
   }
 }
 
+function nearTruck(max=90){return Math.abs(cruz.x-truck.x)<max && Math.abs(cruz.z-truck.z)<0.28}
+function nearAtv(max=80){return Math.abs(cruz.x-atv.x)<max && Math.abs(cruz.z-atv.z)<0.28}
+
 function hop(){
   if(mode==='truck'){
-    mode='foot';
-    cruz.x=truck.x+20;
-    cruz.v=0;
+    mode='foot';cruz.x=truck.x+20;cruz.z=truck.z;cruz.v=0;
     say('Hopped out! 👟',1.6);
+  }else if(mode==='atv'){
+    mode='foot';cruz.x=atv.x+16;cruz.z=atv.z;cruz.v=0;
+    say('Hopped off the ATV! 👟',1.6);
   }else{
-    if(Math.abs(cruz.x-truck.x)<90){
-      mode='truck';cruz.v=0;
-      say('Back in the truck! 🛻',1.6);
-    }else say('Walk to the truck! 🛻',1.8);
+    const dt=Math.abs(cruz.x-truck.x)+Math.abs(cruz.z-truck.z)*200;
+    const da=Math.abs(cruz.x-atv.x)+Math.abs(cruz.z-atv.z)*200;
+    if(nearTruck() && (dt<=da || !nearAtv())){
+      mode='truck';cruz.v=0;say('Back in the truck! 🛻',1.6);
+    }else if(nearAtv()){
+      mode='atv';cruz.v=0;say('On the ATV! 🛵',1.6);
+    }else say('Walk to the truck or ATV! 🛻',1.8);
   }
 }
 
 function nearestFriend(max=70){
-  const x=footX();
+  const x=footX(), z=footZ();
   let best=null,bd=max;
   for(const f of friends){
-    const d=Math.abs(x-f.x);
+    const d=Math.hypot(x-f.x,(z-f.z)*180);
     if(d<bd){bd=d;best=f}
   }
   return best;
@@ -150,9 +167,7 @@ function talkTo(f){
   bubbleTxt=f.lines[Math.floor(Math.random()*f.lines.length)];
   bubbleT=3.2;
   f.wave=1.6;
-  if(mode==='foot' && f.follow<=0){
-    f.follow=4.5;
-  }
+  if(mode==='foot' && f.follow<=0) f.follow=4.5;
   say(f.name+': '+bubbleTxt,3);
 }
 
@@ -164,7 +179,6 @@ function resize(){
 window.addEventListener('resize',resize,{passive:true});
 resize();
 
-// prevent scroll/zoom
 const block=e=>{e.preventDefault()};
 document.addEventListener('touchmove',block,{passive:false});
 document.addEventListener('gesturestart',block,{passive:false});
@@ -178,7 +192,7 @@ function bindHold(id,key){
   e.addEventListener('pointercancel',on(0));
   e.addEventListener('pointerleave',ev=>{if(K[key])on(0)(ev)});
 }
-bindHold('L','l');bindHold('R','r');
+bindHold('L','l');bindHold('R','r');bindHold('SU','u');bindHold('SD','d');
 
 function tap(id,f){
   const e=$(id);let t=0;
@@ -190,13 +204,14 @@ tap('play',()=>{
   $('title').classList.add('hide');
   document.body.classList.remove('overlay');
   started=true;t0=performance.now();last=t0;
-  say('Back up to hook the camper! 🔗',3.2);
+  say('Back up and steer to hook the camper! 🔗',3.2);
 });
 
 window.addEventListener('keydown',e=>{
-  if(e.repeat) { /* still set */ }
   if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A')K.l=1;
   if(e.key==='ArrowRight'||e.key==='d'||e.key==='D')K.r=1;
+  if(e.key==='ArrowUp'||e.key==='w'||e.key==='W'){e.preventDefault();K.u=1}
+  if(e.key==='ArrowDown'||e.key==='s'||e.key==='S'){e.preventDefault();K.d=1}
   if(e.key===' '||e.key==='Enter'||e.key==='h'||e.key==='H'){e.preventDefault();hitchToggle()}
   if(e.key==='e'||e.key==='E'||e.key==='f'||e.key==='F')hop();
   if(e.key==='t'||e.key==='T')talkTo(nearestFriend(80));
@@ -204,19 +219,23 @@ window.addEventListener('keydown',e=>{
 window.addEventListener('keyup',e=>{
   if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A')K.l=0;
   if(e.key==='ArrowRight'||e.key==='d'||e.key==='D')K.r=0;
+  if(e.key==='ArrowUp'||e.key==='w'||e.key==='W')K.u=0;
+  if(e.key==='ArrowDown'||e.key==='s'||e.key==='S')K.d=0;
 });
 
-// world decorations
 const clouds=Array.from({length:10},(_,i)=>({x:i*280+40,y:40+(i%3)*30,s:40+((i*17)%30),sp:8+(i%4)*3}));
 const hills=[{x:-100,w:700,h:180,c:'#5cb85c'},{x:400,w:800,h:220,c:'#4caf50'},{x:1000,w:700,h:160,c:'#66bb6a'},{x:1600,w:900,h:240,c:'#43a047'}];
-const trees=[{x:40,h:110},{x:460,h:90},{x:1100,h:120},{x:1500,h:100},{x:1900,h:130},{x:2200,h:95}];
+const trees=[{x:40,h:110,z:0.02},{x:460,h:90,z:0.04},{x:1100,h:120,z:0.03},{x:1500,h:100,z:0.05},{x:1900,h:130,z:0.02},{x:2200,h:95,z:0.04}];
 
-function groundY(){return H*0.72}
+function farY(){return H*0.60}
+function nearY(){return H*0.90}
 
-function worldToScreen(x,y){
-  const scale=Math.min(W/900,H/420)*1.05;
-  const gx=groundY();
-  return {x:(x-camX)*scale+W*0.42, y:gx-y*scale, s:scale};
+function worldToScreen(x,y,z){
+  if(z==null)z=0.4;
+  const base=Math.min(W/900,H/420)*1.05;
+  const s=base*(0.86+0.28*z);
+  const gy=farY()+(nearY()-farY())*z;
+  return {x:(x-camX)*s+W*0.42, y:gy-y*s, s, z};
 }
 
 function rr(x,y,w,h,r){
@@ -227,43 +246,62 @@ function rr(x,y,w,h,r){
   ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();
 }
 
-function drawWheel(x,y,r,ang,hub){
-  ctx.save();ctx.translate(x,y);ctx.rotate(ang);
+function drawWheel(x,y,r,ang,hub,steer){
+  steer=steer||0;
+  ctx.save();
+  ctx.translate(x,y);
+  // Foreshorten / show tire thickness when steered so the front wheel clearly angles
+  const k=Math.sin(steer);
+  const squish=Math.max(0.28, Math.cos(steer*1.15));
+  const thick=Math.abs(k)*r*1.25;
+  const dir=steer>=0?1:-1;
+  ctx.save();
+  ctx.scale(squish,1);
+  // tread block (visible when turned)
+  if(Math.abs(steer)>0.05){
+    ctx.fillStyle='#111';
+    ctx.beginPath();
+    ctx.ellipse(dir*thick*0.5/squish,0,r*0.95,r,0,0,Math.PI*2);
+    ctx.fill();
+  }
   ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fillStyle='#1a1a1a';ctx.fill();
   ctx.beginPath();ctx.arc(0,0,r*0.72,0,Math.PI*2);ctx.fillStyle='#333';ctx.fill();
   ctx.strokeStyle='#ddd';ctx.lineWidth=Math.max(2,r*0.08);
+  ctx.rotate(ang);
   for(let i=0;i<6;i++){
     ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(Math.cos(i*Math.PI/3)*r*0.62,Math.sin(i*Math.PI/3)*r*0.62);ctx.stroke();
   }
   ctx.beginPath();ctx.arc(0,0,r*0.28,0,Math.PI*2);ctx.fillStyle=hub||'#ffd400';ctx.fill();
   ctx.beginPath();ctx.arc(0,0,r*0.1,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
   ctx.restore();
+  // second sidewall when turned — makes the angle obvious
+  if(Math.abs(steer)>0.08){
+    ctx.beginPath();
+    ctx.ellipse(dir*thick,0,r*squish*0.95,r*0.95,0,0,Math.PI*2);
+    ctx.strokeStyle='#222';ctx.lineWidth=Math.max(3,r*0.18);ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawHouse(p){
   const s=p.s;
   const x=p.x, y=p.y;
-  // walls
   ctx.fillStyle='#fff3c4';
   rr(x,y-130*s,200*s,130*s,6*s);ctx.fill();
   ctx.strokeStyle='#c9a227';ctx.lineWidth=3*s;ctx.stroke();
-  // roof
   ctx.beginPath();
   ctx.moveTo(x-16*s,y-130*s);
   ctx.lineTo(x+100*s,y-200*s);
   ctx.lineTo(x+216*s,y-130*s);
   ctx.closePath();ctx.fillStyle='#e33';ctx.fill();ctx.strokeStyle='#9b1c1c';ctx.stroke();
-  // door (Pip stands here)
   ctx.fillStyle='#8b5a2b';
   rr(x+118*s,y-70*s,44*s,70*s,4*s);ctx.fill();
   ctx.beginPath();ctx.arc(x+152*s,y-36*s,4*s,0,Math.PI*2);ctx.fillStyle='#ffd400';ctx.fill();
-  // windows
   ctx.fillStyle='#7dd3fc';
   rr(x+20*s,y-100*s,46*s,40*s,4*s);ctx.fill();
   rr(x+20*s,y-50*s,46*s,28*s,4*s);ctx.fill();
   ctx.strokeStyle='#fff';ctx.lineWidth=2*s;
   ctx.beginPath();ctx.moveTo(x+43*s,y-100*s);ctx.lineTo(x+43*s,y-60*s);ctx.stroke();
-  // chimney
   ctx.fillStyle='#b0bec5';
   ctx.fillRect(x+150*s,y-190*s,22*s,40*s);
 }
@@ -283,29 +321,21 @@ function drawFriend(f,p){
   const x=p.x, g=p.y;
   const bounce=f.wave>0?Math.sin(performance.now()/80)*8*s:0;
   const walk=f.follow>0?Math.sin(performance.now()/120)*3*s:0;
-  // body
   ctx.fillStyle=f.shirt;
   rr(x-12*s,g-34*s+walk,24*s,24*s,8*s);ctx.fill();
-  // head
   ctx.beginPath();ctx.arc(x,g-46*s+walk,12*s,0,Math.PI*2);ctx.fillStyle='#f4c7a1';ctx.fill();
-  // hair
   ctx.beginPath();ctx.arc(x,g-52*s+walk,12*s,Math.PI,Math.PI*2);ctx.fillStyle=f.color;ctx.fill();
-  // eyes
   ctx.fillStyle='#1a1a40';
   ctx.beginPath();ctx.arc(x-4*s,g-46*s+walk,1.8*s,0,Math.PI*2);ctx.fill();
-  ctx.beginPath();ctx.arc(x+4*s,g-46*s+walk,1.8*s,0,Math.PI*2);ctx.fill();
-  // smile
+  ctx.beginPath();ctx.arc(x+4*s,g-47*s+walk,1.8*s,0,Math.PI*2);ctx.fill();
   ctx.beginPath();ctx.arc(x,g-44*s+walk,5*s,0.15,Math.PI-0.15);ctx.strokeStyle='#1a1a40';ctx.lineWidth=1.5*s;ctx.stroke();
-  // legs
   ctx.strokeStyle=f.shirt;ctx.lineWidth=5*s;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(x-5*s,g-12*s+walk);ctx.lineTo(x-6*s,g);ctx.stroke();
   ctx.beginPath();ctx.moveTo(x+5*s,g-12*s+walk);ctx.lineTo(x+6*s,g);ctx.stroke();
-  // waving arm
   ctx.beginPath();
   ctx.moveTo(x+12*s,g-28*s+walk);
   ctx.lineTo(x+22*s,g-40*s-bounce+walk);
   ctx.strokeStyle=f.color;ctx.lineWidth=4*s;ctx.stroke();
-  // name tag
   ctx.font=`900 ${Math.max(11,12*s)}px -apple-system,sans-serif`;
   ctx.textAlign='center';ctx.fillStyle='#1a1a40';
   ctx.fillText(f.name,x,g+16*s);
@@ -326,11 +356,10 @@ function drawCruz(p){
   ctx.fillStyle='#2a7de1';
   rr(x-12*s,g-34*s+walk,24*s,24*s,8*s);ctx.fill();
   ctx.beginPath();ctx.arc(x,g-46*s+walk,12*s,0,Math.PI*2);ctx.fillStyle='#f4c7a1';ctx.fill();
-  ctx.beginPath();ctx.arc(x,g-52*s+walk,12*s,Math.PI,Math.PI*2);ctx.fillStyle='#f5d76e';ctx.fill(); // blonde
+  ctx.beginPath();ctx.arc(x,g-52*s+walk,12*s,Math.PI,Math.PI*2);ctx.fillStyle='#f5d76e';ctx.fill();
   ctx.fillStyle='#1a1a40';
   ctx.beginPath();ctx.arc(x-4*s,g-47*s+walk,1.8*s,0,Math.PI*2);ctx.fill();
   ctx.beginPath();ctx.arc(x+4*s,g-47*s+walk,1.8*s,0,Math.PI*2);ctx.fill();
-  // blue eyes spark
   ctx.fillStyle='#2a7de1';
   ctx.beginPath();ctx.arc(x-4*s,g-47*s+walk,1*s,0,Math.PI*2);ctx.fill();
   ctx.beginPath();ctx.arc(x+4*s,g-47*s+walk,1*s,0,Math.PI*2);ctx.fill();
@@ -344,38 +373,31 @@ function drawCamper(p){
   const x=p.x, g=p.y;
   const bodyW=camper.bodyW*s, bodyH=camper.h*s, tongue=camper.tongue*s;
   const left=x-bodyW/2, top=g-bodyH-8*s;
-  // tongue
   ctx.fillStyle='#666';
   ctx.fillRect(left+bodyW,g-18*s,tongue,6*s);
-  // jack
   if(!camper.hitched){
     ctx.fillStyle='#444';
     ctx.fillRect(left+bodyW+tongue*0.45,g-18*s,4*s,18*s);
   }
-  // coupler
   const cx=left+bodyW+tongue, cy=g-16*s;
   ctx.beginPath();ctx.arc(cx,cy,8*s,0,Math.PI*2);ctx.fillStyle=camper.hitched?'#16a34a':'#e33';ctx.fill();
   ctx.beginPath();ctx.arc(cx,cy,4*s,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
-  // body - teardrop / travel trailer
   ctx.fillStyle='#fffaf0';
   rr(left,top,bodyW,bodyH,18*s);ctx.fill();
   ctx.strokeStyle='#1a1a40';ctx.lineWidth=3*s;ctx.stroke();
-  // stripe
   ctx.fillStyle='#2a7de1';
   ctx.fillRect(left,top+bodyH*0.48,bodyW,12*s);
   ctx.fillStyle='#ffd400';
   ctx.fillRect(left,top+bodyH*0.48+12*s,bodyW,6*s);
-  // window
   ctx.fillStyle='#7dd3fc';
   rr(left+30*s,top+16*s,70*s,32*s,6*s);ctx.fill();
   ctx.strokeStyle='#fff';ctx.lineWidth=2*s;ctx.stroke();
-  // door
   ctx.fillStyle='#fb923c';
   rr(left+130*s,top+20*s,36*s,bodyH-28*s,4*s);ctx.fill();
-  // wheels
   const wr=camper.wheelR*s;
-  drawWheel(left+50*s,g-2*s,wr,camper.ang,'#e11d8f');
-  drawWheel(left+130*s,g-2*s,wr,camper.ang,'#e11d8f');
+  // camper wheels stay fixed (no steer), but still spin when towed
+  drawWheel(left+50*s,g-2*s,wr,camper.ang,'#e11d8f',0);
+  drawWheel(left+130*s,g-2*s,wr,camper.ang,'#e11d8f',0);
 }
 
 function drawTruck(p){
@@ -383,76 +405,107 @@ function drawTruck(p){
   const x=p.x,g=p.y;
   const w=truck.w*s,h=truck.h*s;
   const left=x-w/2, top=g-h-4*s;
-  // rear bumper
   ctx.fillStyle='#c0c0c0';
   ctx.fillRect(left-8*s,g-18*s,12*s,12*s);
-  // hitch ball at VERY BOTTOM of rear bumper
   const hx=left-4*s, hy=g-2*s;
   ctx.fillStyle='#555';
   ctx.fillRect(hx-2*s,g-18*s,4*s,14*s);
   ctx.beginPath();ctx.arc(hx,hy,7*s,0,Math.PI*2);
   ctx.fillStyle=camper.hitched?'#16a34a':'#ffd400';ctx.fill();
   ctx.strokeStyle='#333';ctx.lineWidth=2*s;ctx.stroke();
-  // bed
   ctx.fillStyle='#1e5bd8';
   rr(left,top+28*s,w*0.48,h-28*s,6*s);ctx.fill();
   ctx.fillStyle='#163e9c';
-  ctx.fillRect(left+6*s,top+34*s,w*0.48-16*s,8*s); // bed rails
-  // cabin
+  ctx.fillRect(left+6*s,top+34*s,w*0.48-16*s,8*s);
   const cabX=left+w*0.46;
   ctx.fillStyle='#2a7de1';
   rr(cabX,top,w*0.54,h,10*s);ctx.fill();
   ctx.strokeStyle='#163e9c';ctx.lineWidth=3*s;ctx.stroke();
-  // window
   ctx.fillStyle='#bde0fe';
   rr(cabX+14*s,top+10*s,w*0.36,36*s,6*s);ctx.fill();
-  // hood stripe
   ctx.fillStyle='#ffd400';
   ctx.fillRect(cabX+w*0.4,top+8*s,6*s,h-16*s);
-  // front bumper
   ctx.fillStyle='#c0c0c0';
   ctx.fillRect(left+w-4*s,g-20*s,14*s,14*s);
-  // grille
   ctx.fillStyle='#222';
   ctx.fillRect(left+w-2*s,top+40*s,10*s,22*s);
-  // headlights
   ctx.fillStyle='#fff3a0';
   ctx.beginPath();ctx.arc(left+w+4*s,top+36*s,6*s,0,Math.PI*2);ctx.fill();
-  // wheels
   const wr=truck.wheelR*s;
-  drawWheel(left+36*s,g-2*s,wr,truck.ang,'#ffd400');
-  drawWheel(left+w-40*s,g-2*s,wr,truck.ang,'#ffd400');
-  // Cruz in cab if driving
+  // rear wheels fixed-direction, front wheels visibly steer
+  drawWheel(left+36*s,g-2*s,wr,truck.ang,'#ffd400',0);
+  drawWheel(left+w-40*s,g-2*s,wr,truck.ang,'#ffd400',truck.steer);
   if(mode==='truck'){
     ctx.beginPath();ctx.arc(cabX+w*0.28,top+28*s,10*s,0,Math.PI*2);ctx.fillStyle='#f4c7a1';ctx.fill();
     ctx.beginPath();ctx.arc(cabX+w*0.28,top+22*s,10*s,Math.PI,Math.PI*2);ctx.fillStyle='#f5d76e';ctx.fill();
   }
 }
 
+function drawAtv(p){
+  const s=p.s,x=p.x,g=p.y;
+  const w=atv.w*s,h=atv.h*s;
+  const left=x-w/2;
+  // rack / body
+  ctx.fillStyle='#16a34a';
+  rr(left,g-h-8*s,w,h,8*s);ctx.fill();
+  ctx.fillStyle='#15803d';
+  rr(left+w*0.28,g-h-22*s,w*0.44,18*s,6*s);ctx.fill();
+  // handlebars
+  ctx.strokeStyle='#1a1a40';ctx.lineWidth=3*s;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(left+w*0.72,g-h-18*s);ctx.lineTo(left+w*0.92,g-h-30*s);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(left+w*0.72,g-h-18*s);ctx.lineTo(left+w*0.55,g-h-26*s);ctx.stroke();
+  ctx.fillStyle='#222';
+  ctx.fillRect(left+w*0.88,g-h-32*s,10*s,5*s);
+  ctx.fillRect(left+w*0.48,g-h-28*s,10*s,5*s);
+  // headlights
+  ctx.fillStyle='#fff3a0';
+  ctx.beginPath();ctx.arc(left+w-2*s,g-h*0.5,4*s,0,Math.PI*2);ctx.fill();
+  const wr=atv.wheelR*s;
+  // far-side wheels slightly offset for 3/4, front pair steers
+  drawWheel(left+16*s,g-2*s,wr*0.9,atv.ang,'#ffd400',0);
+  drawWheel(left+w-16*s,g-2*s,wr*0.9,atv.ang,'#ffd400',atv.steer);
+  drawWheel(left+20*s,g-1*s,wr,atv.ang,'#ff8c00',0);
+  drawWheel(left+w-20*s,g-1*s,wr,atv.ang,'#ff8c00',atv.steer);
+  if(mode==='atv'){
+    ctx.beginPath();ctx.arc(left+w*0.5,g-h-28*s,9*s,0,Math.PI*2);ctx.fillStyle='#f4c7a1';ctx.fill();
+    ctx.beginPath();ctx.arc(left+w*0.5,g-h-34*s,9*s,Math.PI,Math.PI*2);ctx.fillStyle='#f5d76e';ctx.fill();
+  }
+}
+
 function drawHint(s){
-  if(camper.hitched||!nearHitch(90))return;
-  const close=nearHitch(52);
-  const a=worldToScreen((hitchX()+couplerX())/2,70);
+  if(camper.hitched||hitchDist()>120)return;
+  const close=nearHitch(58);
+  const a=worldToScreen((hitchX()+couplerX())/2,70,(truck.z+camper.z)/2);
   ctx.save();
   ctx.globalAlpha=0.85+Math.sin(performance.now()/150)*0.15;
-  // glow at hitch and coupler
-  const h=worldToScreen(hitchX(),16);
-  const c=worldToScreen(couplerX(),16);
+  const h=worldToScreen(hitchX(),16,truck.z);
+  const c=worldToScreen(couplerX(),16,camper.z);
   ctx.beginPath();ctx.arc(h.x,h.y,18*s,0,Math.PI*2);ctx.fillStyle=close?'rgba(22,163,74,.55)':'rgba(255,212,0,.5)';ctx.fill();
   ctx.beginPath();ctx.arc(c.x,c.y,18*s,0,Math.PI*2);ctx.fill();
-  // arrow
   ctx.fillStyle=close?'#16a34a':'#ffd400';
   ctx.font=`900 ${Math.max(18,22*s)}px -apple-system,sans-serif`;
   ctx.textAlign='center';
   ctx.strokeStyle='#1a1a40';ctx.lineWidth=4;
-  const label=close?'HITCH! 🔗':'⬅️ Back up!';
+  const label=close?'HITCH! 🔗':'Line up! ▲▼';
   ctx.strokeText(label,a.x,a.y);
   ctx.fillText(label,a.x,a.y);
   ctx.restore();
 }
 
+function applySteer(o,dt,canSteer){
+  const target=canSteer?((K.u?1:0)+ (K.d?-1:0)) * 0.7 : 0;
+  const rate=canSteer && (K.u||K.d)?10:8; // springs back straight when released
+  o.steer+=(target-o.steer)*Math.min(1,rate*dt);
+  if(Math.abs(o.steer)<0.01 && !K.u && !K.d)o.steer=0;
+  if(canSteer){
+    const zIn=(K.d?1:0)-(K.u?1:0);
+    o.z+=zIn*0.55*dt;
+    o.z=Math.max(ZMIN,Math.min(ZMAX,o.z));
+  }
+}
+
 function update(dt){
-  const acc=420, max=260, fric=3.2;
+  const acc=420, fric=3.2;
   let input=0;
   if(K.r)input+=1;
   if(K.l)input-=1;
@@ -464,49 +517,67 @@ function update(dt){
     truck.v=Math.max(-cap,Math.min(cap,truck.v));
     truck.x+=truck.v*dt;
     truck.x=Math.max(WORLD_L+200,Math.min(WORLD_R-200,truck.x));
-    truck.ang+= (truck.v/truck.wheelR)*dt;
+    truck.ang+=(truck.v/truck.wheelR)*dt;
+    applySteer(truck,dt,true);
     if(camper.hitched){
       camper.x=hitchX()-camper.bodyW/2-camper.tongue;
+      camper.z+=(truck.z-camper.z)*Math.min(1,7*dt); // follows smoothly
       camper.v=truck.v;
-      camper.ang+= (camper.v/camper.wheelR)*dt;
+      camper.ang+=(camper.v/camper.wheelR)*dt;
     }else{
       camper.v=0;
-      // auto hook when very close
       if(hitchDist()<12){
         camper.hitched=true;
         camper.x=hitchX()-camper.bodyW/2-camper.tongue;
+        camper.z=truck.z;
         celebrate();
       }
     }
-    cruz.x=truck.x+20;
+    cruz.x=truck.x+20;cruz.z=truck.z;
+    applySteer(atv,dt,false);
+  }else if(mode==='atv'){
+    if(input){atv.v+=input*500*dt}
+    else{atv.v-=atv.v*Math.min(1,4*dt)}
+    atv.v=Math.max(-280,Math.min(280,atv.v));
+    atv.x+=atv.v*dt;
+    atv.x=Math.max(WORLD_L+80,Math.min(WORLD_R-80,atv.x));
+    atv.ang+=(atv.v/atv.wheelR)*dt;
+    applySteer(atv,dt,true);
+    cruz.x=atv.x;cruz.z=atv.z;
+    applySteer(truck,dt,false);
   }else{
     if(input){cruz.v+=input*380*dt}
     else{cruz.v-=cruz.v*Math.min(1,5*dt)}
     cruz.v=Math.max(-180,Math.min(180,cruz.v));
     cruz.x+=cruz.v*dt;
     cruz.x=Math.max(WORLD_L+40,Math.min(WORLD_R-40,cruz.x));
+    const zIn=(K.d?1:0)-(K.u?1:0);
+    cruz.z+=zIn*0.55*dt;
+    cruz.z=Math.max(0.02,Math.min(ZMAX,cruz.z));
+    applySteer(truck,dt,false);
+    applySteer(atv,dt,false);
   }
 
-  // friends wave / follow
-  const x=footX();
+  const x=footX(), z=footZ();
   for(const f of friends){
-    if(Math.abs(x-f.x)<80){if(f.wave<=0)f.wave=1.2}
+    if(Math.hypot(x-f.x,(z-f.z)*180)<80){if(f.wave<=0)f.wave=1.2}
     if(f.wave>0)f.wave-=dt;
     if(f.follow>0 && mode==='foot'){
       f.follow-=dt;
-      const tx=cruz.x-40;
+      const tx=cruz.x-40, tz=cruz.z;
       f.x+=(tx-f.x)*Math.min(1,3*dt);
-      if(Math.abs(cruz.x-f.x)>160)f.follow=0;
+      f.z+=(tz-f.z)*Math.min(1,3*dt);
+      if(Math.hypot(cruz.x-f.x,(cruz.z-f.z)*180)>160)f.follow=0;
     }else if(f.follow>0 && mode!=='foot'){
       f.follow=0;
     }else{
       f.x+=(f.home-f.x)*Math.min(1,2*dt);
+      f.z+=(f.homeZ-f.z)*Math.min(1,2*dt);
     }
   }
   if(bubbleT>0)bubbleT-=dt;
 
-  // camera
-  const target=mode==='foot'?cruz.x:truck.x;
+  const target=mode==='foot'?cruz.x:(mode==='atv'?atv.x:truck.x);
   camX+=(target-camX)*Math.min(1,5*dt);
 
   if(msgT>0)msgT-=dt;
@@ -515,135 +586,166 @@ function update(dt){
   }
   confetti=confetti.filter(p=>p.life>0);
 
-  // auto greet once when walking close
   if(mode==='foot'){
     const f=nearestFriend(55);
     if(f && bubbleT<=0 && f._greet!==1){
       f._greet=1;talkTo(f);
     }
-    for(const g of friends){if(Math.abs(cruz.x-g.x)>90)g._greet=0}
+    for(const g of friends){if(Math.hypot(cruz.x-g.x,(cruz.z-g.z)*180)>90)g._greet=0}
   }
 
-  // UI buttons
   const canH=mode==='truck'&&(camper.hitched||nearHitch(110));
-  $('H').classList.toggle('hide',!canH && !camper.hitched);
+  $('H').classList.toggle('hide', mode!=='truck' || (!camper.hitched && !nearHitch(110)));
   $('H').textContent=camper.hitched?'UNHOOK 🔓':'HITCH 🔗';
   $('E').classList.remove('hide');
-  $('E').textContent=mode==='truck'?'OUT 👟':'IN 🛻';
-  if(mode==='foot' && Math.abs(cruz.x-truck.x)>90)$('E').classList.toggle('hide',true);
-  if(mode==='foot' && Math.abs(cruz.x-truck.x)<=90)$('E').classList.remove('hide');
+  if(mode==='truck'||mode==='atv'){
+    $('E').textContent='OUT 👟';
+  }else{
+    const nT=nearTruck(), nA=nearAtv();
+    if(nT||nA){
+      $('E').classList.remove('hide');
+      $('E').textContent=nA && (!nT || Math.abs(cruz.x-atv.x)<Math.abs(cruz.x-truck.x))?'ATV 🛵':'IN 🛻';
+    }else $('E').classList.add('hide');
+  }
   const nf=nearestFriend(mode==='foot'?80:70);
   $('K').classList.toggle('hide',!nf);
 }
 
+function drawRoad(){
+  const fy=farY(), ny=nearY();
+  // slightly angled 3/4 ground / road strip
+  ctx.beginPath();
+  ctx.moveTo(-40, fy-8);
+  ctx.lineTo(W+40, fy-28);
+  ctx.lineTo(W+40, ny+8);
+  ctx.lineTo(-40, ny+18);
+  ctx.closePath();
+  ctx.fillStyle='#7ac943';
+  ctx.fill(); // grass shoulders first, then pave the middle
+
+  ctx.beginPath();
+  ctx.moveTo(-20, fy+6);
+  ctx.lineTo(W+30, fy-10);
+  ctx.lineTo(W+30, ny-4);
+  ctx.lineTo(-20, ny+8);
+  ctx.closePath();
+  ctx.fillStyle='#6b7280';
+  ctx.fill();
+  // far curb
+  ctx.beginPath();
+  ctx.moveTo(-20, fy+6);
+  ctx.lineTo(W+30, fy-10);
+  ctx.lineTo(W+30, fy-2);
+  ctx.lineTo(-20, fy+14);
+  ctx.closePath();
+  ctx.fillStyle='#4b5563';
+  ctx.fill();
+  // near curb
+  ctx.beginPath();
+  ctx.moveTo(-20, ny-2);
+  ctx.lineTo(W+30, ny-12);
+  ctx.lineTo(W+30, ny+4);
+  ctx.lineTo(-20, ny+14);
+  ctx.closePath();
+  ctx.fillStyle='#4b5563';
+  ctx.fill();
+  // dashed center line in perspective
+  ctx.strokeStyle='#ffd400';ctx.lineWidth=4;
+  const midY1=fy+(ny-fy)*0.48, midY2=fy-10+(ny-12-(fy-10))*0.48;
+  ctx.setLineDash([22,20]);
+  ctx.lineDashOffset=-camX*0.4;
+  ctx.beginPath();
+  ctx.moveTo(-20,(midY1+fy+6)/2+8);
+  ctx.lineTo(W+30,(midY2+fy-10)/2+8);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
 function draw(){
   const s=Math.min(W/900,H/420)*1.05;
-  // sky
   const g=ctx.createLinearGradient(0,0,0,H);
   g.addColorStop(0,'#4ec2ff');g.addColorStop(1,'#c8eeff');
   ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
-  // sun
   ctx.beginPath();ctx.arc(W*0.85,H*0.14,50*s,0,Math.PI*2);ctx.fillStyle='#ffe566';ctx.fill();
-  // clouds
   ctx.fillStyle='rgba(255,255,255,.9)';
   for(const c of clouds){
-    const p=worldToScreen(c.x+Math.sin((performance.now()/1000)/c.sp)*20, 280-c.y);
+    const p=worldToScreen(c.x+Math.sin((performance.now()/1000)/c.sp)*20, 280-c.y, 0);
     ctx.beginPath();
     ctx.arc(p.x,p.y,c.s*s,0,Math.PI*2);
     ctx.arc(p.x+c.s*0.8*s,p.y+8*s,c.s*0.7*s,0,Math.PI*2);
     ctx.arc(p.x-c.s*0.7*s,p.y+8*s,c.s*0.6*s,0,Math.PI*2);
     ctx.fill();
   }
-  // hills
   for(const h of hills){
-    const p=worldToScreen(h.x,0);
+    const p=worldToScreen(h.x,0,0);
     ctx.beginPath();
-    ctx.ellipse(p.x+h.w*s*0.3,groundY()-h.h*s*0.35,h.w*s*0.55,h.h*s*0.55,0,0,Math.PI*2);
+    ctx.ellipse(p.x+h.w*s*0.3,farY()-h.h*s*0.35,h.w*s*0.55,h.h*s*0.55,0,0,Math.PI*2);
     ctx.fillStyle=h.c;ctx.fill();
   }
-  // road
-  ctx.fillStyle='#6b7280';
-  ctx.fillRect(0,groundY(),W,H-groundY());
-  ctx.fillStyle='#4b5563';
-  ctx.fillRect(0,groundY(),W,10);
-  // grass shoulder
-  ctx.fillStyle='#7ac943';
-  ctx.fillRect(0,groundY()-18,W,18);
-  // dashed line
-  ctx.strokeStyle='#ffd400';ctx.lineWidth=4;ctx.setLineDash([24,22]);
-  const gy=groundY()+(H-groundY())*0.28;
-  const dashOff=-camX*s*0.42;
-  ctx.lineDashOffset=dashOff;
-  ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(W,gy);ctx.stroke();
-  ctx.setLineDash([]);
 
-  // house
-  const hp=worldToScreen(-20,0);
-  hp.y=groundY();
+  // house + far trees (behind road)
+  const hp=worldToScreen(-20,0,0.0);
+  hp.y=farY()-4;
   drawHouse(hp);
-
-  // trees
   for(const t of trees){
-    const p=worldToScreen(t.x,0);
-    drawTree(p.x,groundY(),p.s,t.h/2);
+    const p=worldToScreen(t.x,0,t.z);
+    drawTree(p.x,p.y,p.s,t.h/2);
   }
-
-  // flowers
   for(let i=0;i<18;i++){
     const fx=i*140+30;
-    const p=worldToScreen(fx,0);
+    const p=worldToScreen(fx,0,0.06);
     ctx.fillStyle=['#e11d8f','#ffd400','#fff','#fb923c'][i%4];
-    ctx.beginPath();ctx.arc(p.x,groundY()-22*p.s,5*p.s,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(p.x,p.y-8*p.s,5*p.s,0,Math.PI*2);ctx.fill();
   }
 
-  // friends (Pip in doorway, Sunny in yard, Max near vehicles)
-  for(const f of friends){
-    const p=worldToScreen(f.x,0);
-    p.y=groundY();
-    drawFriend(f,p);
-  }
+  drawRoad();
 
-  // camper then truck (truck in front if overlapping)
-  const cp=worldToScreen(camper.x,0);cp.y=groundY();
-  drawCamper(cp);
-  const tp=worldToScreen(truck.x,0);tp.y=groundY();
-  drawTruck(tp);
+  // depth-sorted sprites
+  const sprites=[];
+  for(const f of friends) sprites.push({z:f.z, kind:'friend', f});
+  sprites.push({z:camper.z, kind:'camper'});
+  sprites.push({z:truck.z, kind:'truck'});
+  sprites.push({z:atv.z, kind:'atv'});
+  if(mode==='foot') sprites.push({z:cruz.z, kind:'cruz'});
+  sprites.sort((a,b)=>a.z-b.z);
+  for(const sp of sprites){
+    if(sp.kind==='friend'){const p=worldToScreen(sp.f.x,0,sp.f.z);drawFriend(sp.f,p)}
+    else if(sp.kind==='camper'){const p=worldToScreen(camper.x,0,camper.z);drawCamper(p)}
+    else if(sp.kind==='truck'){const p=worldToScreen(truck.x,0,truck.z);drawTruck(p)}
+    else if(sp.kind==='atv'){const p=worldToScreen(atv.x,0,atv.z);drawAtv(p)}
+    else if(sp.kind==='cruz'){const p=worldToScreen(cruz.x,0,cruz.z);drawCruz(p)}
+  }
   drawHint(s);
 
-  if(mode==='foot'){
-    const p=worldToScreen(cruz.x,0);p.y=groundY();
-    drawCruz(p);
-  }
-
-  // confetti
   for(const p of confetti){
-    const q=worldToScreen(p.x,80-(p.y- (GROUND-80)));
-    // p.y is already world-ish; use simple screen
-    const sc=worldToScreen(p.x, -p.y);
+    const sc=worldToScreen(p.x, p.y, p.z||truck.z);
     ctx.globalAlpha=Math.max(0,p.life);
     ctx.fillStyle=p.c;
     ctx.fillRect(sc.x,sc.y,p.s,p.s);
     ctx.globalAlpha=1;
   }
 
-  hud.textContent=msgT>0?msg:(camper.hitched?'Towing the camper! 🚐':(mode==='foot'?'Walk around! Talk to friends!':'Back up to hook the camper! 🔗'));
+  hud.textContent=msgT>0?msg:(camper.hitched?'Towing the camper! 🚐':(mode==='foot'?'Walk around! Talk to friends!':(mode==='atv'?'Steer the ATV! ▲▼':'Back up and steer to hook the camper! 🔗')));
 }
+
+function expose(){
+  window.__game={truck,camper,atv,cruz,mode,friends,hitchToggle,hop,talkTo,nearestFriend,nearHitch,hitchDist,hitchX,couplerX,K,started,
+    get mode(){return mode}, set mode(v){mode=v},
+    start:()=>{
+      $('title').classList.add('hide');document.body.classList.remove('overlay');started=true;t0=performance.now();last=t0;
+    }};
+}
+expose();
 
 function loop(now){
   if(!last)last=now;
   let dt=Math.min(0.033,(now-last)/1000);
   last=now;
-  if(started){
-    update(dt);
-    // expose for tests
-    window.__game={truck,camper,cruz,mode,friends,hitchToggle,hop,talkTo,nearestFriend,nearHitch,hitchDist,hitchX,couplerX,K,started};
-  }
+  if(started) update(dt);
+  expose();
   draw();
   requestAnimationFrame(loop);
 }
-window.__game={truck,camper,cruz,mode,friends,hitchToggle,hop,talkTo,nearestFriend,nearHitch,hitchDist,hitchX,couplerX,K,started,start:()=>{
-  $('title').classList.add('hide');document.body.classList.remove('overlay');started=true;t0=performance.now();last=t0;
-}};
 requestAnimationFrame(loop);
 })();
 </script>
