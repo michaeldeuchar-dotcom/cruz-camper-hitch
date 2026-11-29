@@ -15,10 +15,10 @@
 html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none;font-family:-apple-system,"Arial Rounded MT Bold",sans-serif}
 canvas{display:block;width:100%;height:100%}
 :root{--s:clamp(56px,min(calc((100dvh - 88px)/3),14vw),96px);--g:clamp(8px,2vh,14px)}
-.btn{position:relative;width:var(--s);height:var(--s);flex:0 0 auto;border-radius:calc(var(--s)*.26);border:5px solid #fff;color:#fff;font-weight:900;font-size:calc(var(--s)*.2);line-height:1.05;display:flex;align-items:center;justify-content:center;text-align:center;box-shadow:0 6px 0 rgba(0,0,0,.35);opacity:.94;z-index:10}
+.btn{pointer-events:auto;position:relative;width:var(--s);height:var(--s);flex:0 0 auto;border-radius:calc(var(--s)*.26);border:5px solid #fff;color:#fff;font-weight:900;font-size:calc(var(--s)*.2);line-height:1.05;display:flex;align-items:center;justify-content:center;text-align:center;box-shadow:0 6px 0 rgba(0,0,0,.35);opacity:.94;z-index:10}
 .btn.on{transform:translateY(4px);box-shadow:none}
 .hide{display:none!important}
-.pad{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:var(--g);align-items:flex-end;z-index:10}
+.pad{pointer-events:none;position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:var(--g);align-items:flex-end;z-index:10}
 #lp{left:calc(12px + env(safe-area-inset-left))}
 #rp{right:calc(12px + env(safe-area-inset-right))}
 .col{display:flex;flex-direction:column;gap:var(--g);justify-content:flex-end}
@@ -40,6 +40,10 @@ body.overlay .pad{display:none!important}
 <!-- STEER_LANES_UPDOWN_V1 -->
 <!-- GOOSENECK_ATV_HOUSE_V2 -->
 <!-- CAMPER_TAP_UNHOOK_V3 -->
+<!-- CAB_HITCH_BUTTON_V4 -->
+<!-- MAX_TOWS_TRAILER_V4 -->
+<!-- ATV_TOWING_V4 -->
+<!-- OFFROAD_RAMPS_V4 -->
 <canvas id="c"></canvas>
 <div id="hud"></div>
 <div class="pad" id="cp"><div class="btn" id="C">CAM 🎥</div></div>
@@ -83,24 +87,49 @@ let camX=0,msg='',msgT=0,confetti=[];
 let mode='truck'; // truck | atv | foot | house | camperIn
 let camMode=0; const CAMS=[{z:1,n:'Normal view'},{z:1.55,n:'Close-up view'},{z:0.62,n:'Wide view'}];
 let zoom=1;
-const WORLD_L=-650, WORLD_R=3250, HILL0=1900;
+const WORLD_L=-650, WORLD_R=4600, HILL0=1900;
+// OFFROAD_RAMPS_V4
+const RAMPS=[{x:-380,len:90,h:30},{x:1840,len:100,h:34},{x:HILL0+1270,len:100,h:36},{x:HILL0+1700,len:90,h:30}];
+const DIRT=[[-650,-230],[1690,HILL0]];
+function isDirt(x){if(x>HILL0-30)return true;for(const d of DIRT)if(x>=d[0]&&x<=d[1])return true;return false}
+function rampH(x){for(const r of RAMPS)if(x>r.x-r.len&&x<=r.x)return r.h*(x-(r.x-r.len))/r.len;return 0}
 const ZMIN=0.05, ZMAX=0.95;
 const BALL_LX=-55, BALL_LY=76, COUP_LX=170, COUP_LY=76, CDIST=Math.hypot(COUP_LX,COUP_LY), CANG=Math.atan2(COUP_LY,COUP_LX);
 
 // terrain height (world units, up)
-function th(x){
+function th0(x){
   if(x<HILL0) return 0;
   const u=x-HILL0;
   const ramp=Math.min(1,u/140);
-  return ramp*(120*Math.pow(Math.sin(Math.PI*u/520),2)+18*(u/1300)*60/18*0 + 7*Math.sin(u/19)*Math.sin(u/53)) + Math.min(u,1300)*0.03;
+  let h=ramp*(u<1300?120*Math.pow(Math.sin(Math.PI*u/520),2):0)+ramp*7*Math.sin(u/19)*Math.sin(u/53)+Math.min(u,1300)*0.03;
+  if(u>1300&&u<2700)h+=220*Math.pow(Math.sin(Math.PI*(u-1300)/1400),2);
+  return h;
 }
+function th(x){return th0(x)+rampH(x)}
+let puffs=[];
+function rampLaunch(v,px,speed,k){ // crossing a ramp lip going right -> airborne
+  for(const r of RAMPS)if(px<r.x&&v.x>=r.x&&speed>40){v.jy=Math.max(v.jy,r.h);v.jv=Math.min(400,speed*k);v.peak=0;return true}
+  return false;
+}
+function airStep(v,dt,big){
+  if(v.jy>0||v.jv>0){
+    v.jv-=1100*dt;v.jy+=v.jv*dt;v.peak=Math.max(v.peak||0,v.jy);
+    if(v.jy<=0){
+      if(v.jv<-230){v.jv=-v.jv*0.28;v.jy=0.01;
+        if((v.peak||0)>45&&big){for(let i=0;i<14;i++)confetti.push({x:v.x,y:20,vx:(Math.random()-0.5)*320,vy:160+Math.random()*200,life:0.9+Math.random()*0.5,c:['#ffd400','#fff','#fb923c'][i%3],sz:5+Math.random()*5,z:v.z});say('Big jump! ⭐',1.4)}
+        v.peak=0;
+      }else{v.jy=0;v.jv=0}
+    }
+  }
+}
+function dust(x,z,y){if(puffs.length<40)puffs.push({x,z,y,t:0,r:6+Math.random()*6})}
 function slope(x){return (th(x+4)-th(x-4))/8}
 function bumpy(x){return x>HILL0?1:0}
 
 const truck={x:1000,z:0.5,v:0,ang:0,steer:0,rot0:0,rot1:0,jy:0,jv:0,yaw:0,ball:{x:0,y:0}};
 const atv={x:1340,z:0.75,v:0,ang:0,steer:0,rot:0,jy:0,jv:0,bob:0,yaw:0,deck:-205,y:0,a:0};
 const DECK_Y=36,DECK_R=-265,DECK_F=-150,RAMP_E=-325;
-const camper={x:0,z:0.5,ang:0,hitched:true,lift:0,rot:0,cool:0};
+const camper={x:0,z:0.5,ang:0,hitched:true,tow:'truck',lift:0,rot:0,cool:0};
 const cruz={x:1000,z:0.5,v:0,face:1,jy:0,jv:0,walk:0,ix:120};
 const HOUSE_X=150, HOUSE_DOOR=150;
 const friends=[
@@ -123,9 +152,17 @@ function truckPose(){
   truck.ball.x=truck.x+BALL_LX*c-BALL_LY*s;
   truck.ball.y=truck.by+BALL_LX*s+BALL_LY*c;
 }
+// ATV_TOWING_V4: ATV has a tall gooseneck post (camper) and a low receiver ball (Max's trailer)
+const ATV_HX=-58;
+function atvBall(h){const a=atv.a||0,c=Math.cos(a),s=Math.sin(a),y0=(atv.y||th(atv.x))+atv.jy;return{x:atv.x+ATV_HX*c-h*s,y:y0+ATV_HX*s+h*c}}
+function ballFor(v){if(v==='atv')return atvBall(COUP_LY);truckPose();return truck.ball}
+function towerZ(){return camper.tow==='atv'?atv.z:truck.z}
+function camperDist(v){return Math.abs(ballFor(v).x-couplerX())}
+function canTowCamper(v){return !camper.hitched&&!vehTowing(v)&&!(v==='atv'&&onDeck())}
+function camperLined(v,d,dz){return canTowCamper(v)&&camperDist(v)<d&&Math.abs((v==='atv'?atv.z:truck.z)-camper.z)<dz}
 function camperPose(){
   if(camper.hitched){
-    const bx=truck.ball.x, by=truck.ball.y;
+    const B=camper.tow==='atv'?atvBall(COUP_LY):truck.ball;const bx=B.x, by=B.y;
     let ax=camper.x;
     for(let i=0;i<4;i++){
       const dy=by-th(ax);
@@ -139,25 +176,36 @@ function camperPose(){
   }
 }
 function couplerX(){return camper.x+COUP_LX*Math.cos(camper.ang)-COUP_LY*Math.sin(camper.ang)}
-function hitchDist(){truckPose();return Math.abs(truck.ball.x-couplerX())}
-function aligned(){return mode==='truck'&&!camper.hitched&&hitchDist()<28&&Math.abs(truck.z-camper.z)<0.2}
+function hitchDist(){return camperDist(mode==='atv'?'atv':'truck')}
+function aligned(){return (mode==='truck'||mode==='atv')&&camperLined(mode,28,0.2)}
 
 function celebrate(x,y){
   for(let i=0;i<30;i++)confetti.push({x,y,vx:(Math.random()-0.5)*260,vy:180+Math.random()*240,life:1.2+Math.random(),c:['#ffd400','#ff4d6d','#2a7de1','#16a34a','#fff'][i%5],sz:5+Math.random()*6,z:truck.z});
 }
-function hook(){
-  camper.hitched=true;camper.lift=1;camper.z=truck.z;
-  truckPose();camperPose();
-  say('Hooked on the bed hitch! 🎉',2.6);celebrate(truck.ball.x,truck.ball.y+20);
+function hook(v){
+  v=v||(mode==='atv'?'atv':'truck');
+  camper.hitched=true;camper.tow=v;camper.lift=1;camper.z=v==='atv'?atv.z:truck.z;
+  truckPose();camperPose();const B=ballFor(v);
+  say(v==='atv'?'The ATV is towing the camper! 🏍️🚐':'Hooked on the bed hitch! 🎉',2.6);celebrate(B.x,B.y+20);
 }
+function utilDist(){return Math.abs(atvBall(24).x-utilCoupX())}
+function utilLined(d,dz){return !util.tow&&!vehTowing('atv')&&mode==='atv'&&!onDeck()&&utilDist()<d&&Math.abs(atv.z-util.z)<dz}
+function hookUtil(){util.tow='atv';util.hitched=true;util.lift=1;util.z=atv.z;const B=atvBall(24);popWorld(B.x,B.y+6,atv.z);celebrateAt(B.x,B.y+20,atv.z);say('ATV is towing Max\'s trailer! 🎉',2.4);if(maxTruck.state!=='idle'){maxTruck.state='out';maxTruck.t=0}}
+function unhookUtil(){const B=atvBall(24);util.tow=null;util.hitched=false;util.cool=1.2;popWorld(B.x,B.y+10,util.z);say('Unhooked Max\'s trailer! 👍',2)}
+function vehTowing(v){return camper.tow===v&&camper.hitched||(v==='atv'&&util.tow==='atv')}
 function hitchToggle(){
-  if(mode!=='truck'){say('Get in the truck first! 🛻');return}
-  if(camper.hitched){unhookCamper();return}
-  if(hitchDist()<40&&Math.abs(truck.z-camper.z)<0.3){hook()}
-  else say('Back the bed ball under the gooseneck! 🔗');
+  if(mode!=='truck'&&mode!=='atv'){say('Get in the truck or ATV first! 🛻');return}
+  const v=mode;
+  if(camper.hitched&&camper.tow===v){unhookCamper();return}
+  if(v==='atv'&&util.tow==='atv'){unhookUtil();return}
+  if(v==='atv'&&onDeck()){say('Drive off the deck first! 🏍️');return}
+  if(camperLined(v,40,0.3)){hook(v);return}
+  if(v==='atv'&&utilLined(40,0.3)){hookUtil();return}
+  if(camper.hitched&&camper.tow!==v)say(v==='truck'?'The ATV has the camper! 🏍️':'The truck has the camper! 🛻');
+  else say(v==='truck'?'Back the bed ball under the gooseneck! 🔗':'Back the ATV hitch up to a trailer! 🔗');
 }
 // CAMPER_TAP_UNHOOK_V3: tap the camper itself to unhook (or hook when lined up)
-let pops=[];
+let pops=[],view=null;
 function popAt(lx,ly){
   if(!camper.mat)return;
   const c=Math.cos(camper.ang),s=Math.sin(camper.ang);
@@ -166,7 +214,7 @@ function popAt(lx,ly){
   for(let i=0;i<22;i++)confetti.push({x:wx,y:wy,vx:(Math.random()-0.5)*300,vy:120+Math.random()*260,life:0.8+Math.random()*0.7,c:['#ffd400','#fff','#7dd3fc','#ff4d6d'][i%4],sz:4+Math.random()*5,z:camper.z});
 }
 function unhookCamper(){
-  camper.hitched=false;camper.lift=1;camper.cool=1.2;camper.ang=0;
+  camper.hitched=false;camper.tow=null;camper.lift=1;camper.cool=1.2;camper.ang=0;
   say('Unhooked! Camper parked. 👍');
   popAt(COUP_LX,-COUP_LY-14);
 }
@@ -182,10 +230,10 @@ function camperTap(clientX,clientY){
   if(!started||mode==='house'||mode==='camperIn')return false;
   if(!camperHitLocal(clientX,clientY))return false;
   if(camper.hitched){unhookCamper();return true}
-  if(mode==='truck'&&hitchDist()<40&&Math.abs(truck.z-camper.z)<0.3){hook();return true}
+  if((mode==='truck'||mode==='atv')&&camperLined(mode,40,0.3)){hook(mode);return true}
   popAt(0,-90);say(mode==='truck'?'Back the bed ball under the gooseneck! 🔗':'Hop in the truck to hook up! 🛻');return true;
 }
-canvas.addEventListener('pointerdown',ev=>{ev.preventDefault();camperTap(ev.clientX,ev.clientY)});
+canvas.addEventListener('pointerdown',ev=>{ev.preventDefault();const x=ev.clientX,y=ev.clientY;cabTap(x,y)||maxTap(x,y)||utilTap(x,y)||camperTap(x,y)});
 function camperScreen(lx,ly){if(!camper.mat)return null;const p=camper.mat.transformPoint(new DOMPoint(lx,ly));return{x:p.x/dpr,y:p.y/dpr}}
 function nearVeh(v){return Math.abs(cruz.x-v.x)<100&&Math.abs(cruz.z-v.z)<0.35}
 function hop(){
@@ -233,8 +281,108 @@ function nearestFriend(){
   for(const f of friends){const d=Math.hypot(x-f.x,(z-f.z)*200);if(d<bd){bd=d;best=f}}
   return best;
 }
+// MAX_TOWS_TRAILER_V4: Max has his own little truck + utility trailer
+const MT_BALL=-94, UT_L=110;
+const maxTruck={x:1560,z:0.12,v:0,jy:0,jv:0,ang:0,rot:0,by:0,state:'idle',t:0,ball:{x:0,y:0}};
+const util={x:1560+MT_BALL-UT_L-120,z:0.12,ang:0,hitched:false,tow:null,cool:0,lift:1,rot:0};
+function utilTap(cx,cy){
+  if(!started||mode==='house'||mode==='camperIn'||!util.mat)return false;
+  const p=util.mat.inverse().transformPoint(new DOMPoint(cx*dpr,cy*dpr));
+  if(!(p.x>-90&&p.x<UT_L+22&&p.y>-84&&p.y<10))return false;
+  if(util.tow==='atv'){unhookUtil();return true}
+  if(util.tow==='max'){maxCommand();return true}
+  if(utilLined(40,0.3)){hookUtil();return true}
+  say(mode==='atv'?'Back the ATV hitch up to the trailer! 🔗':'Ask Max to tow it, or use the ATV! 🏍️',2);return true;
+}
+function maxF(){return friends.find(f=>f.name==='Max')}
+function mtPose(){
+  const hr=th(maxTruck.x-50),hf=th(maxTruck.x+50);maxTruck.ang=Math.atan2(hf-hr,100);maxTruck.by=(hr+hf)/2+(maxTruck.jy||0);
+  const c=Math.cos(maxTruck.ang),s=Math.sin(maxTruck.ang);maxTruck.ball.x=maxTruck.x+MT_BALL*c-20*s;maxTruck.ball.y=maxTruck.by+MT_BALL*s+20*c;
+}
+function utilCoupX(){return util.x+UT_L}
+function maxCommand(){
+  const m=maxF();m.wave=1.8;talkWho=m;bubbleT=3;
+  if(maxTruck.state==='idle'&&util.tow==='atv'){bubbleTxt='You\'re towing my trailer! Cool! 🏍️';}
+  else if(maxTruck.state==='idle'){maxTruck.state='walk';bubbleTxt='I\'ll hook up my trailer! 🛻';}
+  else{maxTruck.state='park';maxTruck.t=0;bubbleTxt='Parking my trailer! 🅿️';}
+  say('Max: '+bubbleTxt,3);
+}
+function maxTap(cx,cy){
+  if(!started||mode==='house'||mode==='camperIn'||!view)return false;
+  const m=maxF();let p,r;
+  if(maxTruck.state==='idle'||maxTruck.state==='walk'){p=view.transformPoint(new DOMPoint(sx(m.x),gy(m.z)-(th(m.x)+45)*S));r=55}
+  else{p=view.transformPoint(new DOMPoint(sx(maxTruck.x),gy(maxTruck.z)-(maxTruck.by+50)*S));r=95}
+  if(Math.hypot(cx-p.x/dpr,cy-p.y/dpr)>r*zoom*S)return false;
+  maxCommand();return true;
+}
+function maxScreen(){const m=maxF();const inT=!(maxTruck.state==='idle'||maxTruck.state==='walk');const p=view.transformPoint(new DOMPoint(inT?sx(maxTruck.x):sx(m.x),inT?gy(maxTruck.z)-(maxTruck.by+50)*S:gy(m.z)-(th(m.x)+45)*S));return{x:p.x/dpr,y:p.y/dpr}}
+function updateMax(dt){
+  const m=maxF(),mt=maxTruck;let target=null,maxV=240;
+  if(mt.state==='walk'){
+    const tx=mt.x+20;m.x+=Math.sign(tx-m.x)*Math.min(Math.abs(tx-m.x),180*dt);m.z+=(mt.z-m.z)*Math.min(1,dt*4);
+    if(Math.abs(tx-m.x)<6&&Math.abs(m.z-mt.z)<0.05){mt.state=util.tow==='max'?'follow':'back'}
+  }else if(mt.state==='back'){
+    mtPose();const need=utilCoupX()-mt.ball.x; // negative: back up
+    if(util.tow==='atv'){mt.state='out';mt.t=0}
+    else if(Math.abs(need)<3){mt.v=0;util.hitched=true;util.tow='max';mt.state='drop';mt.t=0}
+    else target=mt.x+need,maxV=110;
+  }else if(mt.state==='drop'){
+    mt.t+=dt;util.lift=Math.max(0,1-mt.t*2.2);
+    if(util.lift<=0){mt.state='follow';mtPose();popWorld(mt.ball.x,mt.ball.y+4,mt.z);celebrateAt(mt.ball.x,mt.ball.y+20,mt.z);say('Max hooked his trailer! 🎉',2.4)}
+  }else if(mt.state==='follow'){
+    target=Math.max(WORLD_L+200,Math.min(HILL0+700,focusX()-260));
+  }else if(mt.state==='park'){
+    mt.v*=Math.max(0,1-dt*5);mt.t+=dt;
+    if(Math.abs(mt.v)<5){
+      if(util.tow==='max'){util.hitched=false;util.tow=null;util.lift=0;mtPose();popWorld(mt.ball.x,mt.ball.y+8,mt.z);say('Max parked his trailer! 👍',2.4)}
+      util.lift=Math.min(1,util.lift+dt*3);
+      if(mt.t>0.6){mt.state='out';mt.t=0}
+    }
+  }else if(mt.state==='out'){
+    mt.t+=dt;target=null;if(mt.t>0.3){mt.state='idle';m.x=mt.x+60;m.z=Math.min(ZMAX,mt.z+0.2);m.hx=m.x;m.hz=m.z}
+  }
+  if(target!=null){const d=target-mt.x;const want=Math.max(-maxV,Math.min(maxV,d*2));mt.v+=(want-mt.v)*Math.min(1,dt*3)}
+  else if(mt.state!=='park')mt.v*=Math.max(0,1-dt*6);
+  const mpx=mt.x;mt.x+=mt.v*dt;mt.rot+=mt.v*dt/16;if((mt.jy||0)<=0.5){mt.jy=mt.jy||0;rampLaunch(mt,mpx,mt.v,0.7)}airStep(mt,dt,false);
+  if(mt.state!=='idle'&&mt.state!=='walk'){m.x=mt.x;m.z=mt.z}
+  mtPose();
+  if(util.tow){const B=util.tow==='atv'?atvBall(24):mt.ball,tz=util.tow==='atv'?atv.z:mt.z,tv=util.tow==='atv'?atv.v:mt.v;const px=util.x;util.x=B.x-UT_L;util.ang=Math.atan2(B.y-th(util.x)-20,UT_L);util.rot+=(util.x-px)/16;util.z+=(tz-util.z)*Math.min(1,dt*(0.8+Math.abs(tv)/90));if(util.tow==='atv'&&util.lift>0)util.lift=Math.max(0,util.lift-dt*2.2)}
+  else if(util.lift<1&&maxTruck.state!=='drop')util.lift=Math.min(1,util.lift+dt*3);
+  else util.ang=Math.atan(slope(util.x))*0.6;
+}
+function popWorld(x,y,z){pops.push({x,y,z,t:0});for(let i=0;i<18;i++)confetti.push({x,y,vx:(Math.random()-0.5)*280,vy:120+Math.random()*240,life:0.8+Math.random()*0.6,c:['#ffd400','#fff','#7dd3fc','#ff4d6d'][i%4],sz:4+Math.random()*5,z})}
+function celebrateAt(x,y,z){for(let i=0;i<24;i++)confetti.push({x,y,vx:(Math.random()-0.5)*260,vy:180+Math.random()*240,life:1.2+Math.random(),c:['#ffd400','#ff4d6d','#2a7de1','#16a34a','#fff'][i%5],sz:5+Math.random()*6,z})}
+function drawMaxTruck(){
+  const mt=maxTruck,k=kz(mt.z)*0.85;
+  ctx.save();ctx.translate(sx(mt.x),gy(mt.z)-mt.by*S);ctx.scale(k,k);ctx.rotate(-mt.ang);
+  drawWheel(-50,-16,16,mt.rot,'#fff',0);
+  ctx.fillStyle='#dc2626';rr(-90,-50,180,32,8);ctx.fill();ctx.strokeStyle='#1a1a40';ctx.lineWidth=3;ctx.stroke();
+  ctx.fillStyle='#ef4444';rr(-6,-88,62,42,10);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#bfe8ff';rr(18,-82,32,24,5);ctx.fill();
+  if(!(mt.state==='idle'||mt.state==='walk'))kidHead(34,-68,9,'#5b3a1a',1);
+  ctx.fillStyle='#dc2626';rr(54,-64,38,18,6);ctx.fill();
+  ctx.fillStyle='#555';ctx.fillRect(-100,-24,12,6);ctx.beginPath();ctx.arc(MT_BALL,-24,5,0,7);ctx.fillStyle=util.tow==='max'?'#16a34a':'#ffd400';ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='900 13px sans-serif';ctx.textAlign='center';ctx.fillText('MAX',-40,-28);
+  drawWheel(50,-16,16,mt.rot,'#fff',0);
+  ctx.restore();
+}
+function drawUtil(){
+  const k=kz(util.z)*0.85;
+  ctx.save();ctx.translate(sx(util.x),gy(util.z)-th(util.x)*S);ctx.scale(k,k);ctx.rotate(-util.ang);if(util.tow==='atv')snapTo(ctx.getTransform(),UT_L,-26,atv.mat,ATV_HX,-26);else if(util.tow==='max')snapTo(ctx.getTransform(),UT_L,-26,maxTruck.mat,MT_BALL,-24);util.mat=ctx.getTransform();
+  const lift=util.lift*12;
+  ctx.strokeStyle='#4b5563';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(40,-30);ctx.lineTo(UT_L,-24-lift);ctx.stroke();
+  ctx.fillStyle='#374151';rr(UT_L-9,-30-lift,18,10,3);ctx.fill();
+  if(!util.tow){ctx.fillStyle='#444';ctx.fillRect(UT_L-14,-24-lift+2,4,24+lift-2)}
+  ctx.fillStyle='#facc15';rr(-75,-52,125,24,5);ctx.fill();ctx.strokeStyle='#1a1a40';ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle='#a16207';ctx.lineWidth=3;for(let x=-65;x<50;x+=20){ctx.beginPath();ctx.moveTo(x,-52);ctx.lineTo(x,-68);ctx.stroke()}
+  ctx.beginPath();ctx.moveTo(-75,-68);ctx.lineTo(50,-68);ctx.stroke();
+  ctx.font='20px sans-serif';ctx.textAlign='center';ctx.fillText('📦',-30,-54);
+  drawWheel(-10,-16,16,util.rot,'#facc15',0);
+  ctx.restore();
+}
 function talkTo(f){
-  if(!f)return;talkWho=f;bubbleTxt=f.lines[Math.floor(Math.random()*f.lines.length)];bubbleT=3.2;f.wave=1.8;
+  if(!f)return;
+  if(f.name==='Max'){maxCommand();return}talkWho=f;bubbleTxt=f.lines[Math.floor(Math.random()*f.lines.length)];bubbleT=3.2;f.wave=1.8;
   if(mode==='foot'&&f.follow!==undefined)f.follow=4.5;
   say(f.name+': '+bubbleTxt,3);
 }
@@ -312,16 +460,19 @@ function driveVeh(v,dt,isTruck,active){
   const dir=active?(K.r-K.l):0;
   const onDeck=!isTruck&&v.deck!=null;
   const sl=onDeck?0:(isTruck?slope(v.x):v.sl||slope(v.x)), hills=!onDeck&&v.x>HILL0;
-  const towing=isTruck&&camper.hitched;
+  const towing=isTruck?camper.tow==='truck':(camper.tow==='atv'||util.tow==='atv');
   let A=isTruck?330:440, maxV=isTruck?(towing?230:280):260;
-  if(isTruck&&hills){A*=0.42;maxV*=0.45}
-  const G=isTruck?380:170;
+  if(isTruck&&hills){A*=0.62;maxV*=0.55}
+  if(!isTruck&&towing){A*=0.65;maxV*=0.6}
+  const G=isTruck?240:170;
   let a=dir*A-G*sl;
   if(dir===0)a-=v.v*2.4;else if(Math.sign(dir)!==Math.sign(v.v)&&Math.abs(v.v)>5)a+=dir*A*0.8;
   v.v+=a*dt;
   v.v=Math.max(isTruck&&hills?-70:-maxV*0.7,Math.min(maxV,v.v));
   if(isTruck&&hills&&dir===0&&Math.abs(v.v)<6&&Math.abs(sl)<0.2)v.v=0;
-  if(!onDeck)v.x+=v.v*dt;
+  const px=v.x;if(!onDeck)v.x+=v.v*dt;
+  if(!onDeck&&v.jy<=0.5)rampLaunch(v,px,v.v,isTruck?1.0:1.1);
+  if(!onDeck&&Math.abs(v.v)>60&&v.jy<=0.5&&isDirt(v.x)&&Math.random()<dt*14)dust(v.x-Math.sign(v.v)*(isTruck?80:40),v.z,th(v.x));
   if(v.x<WORLD_L+130){v.x=WORLD_L+130;v.v=0}
   if(v.x>WORLD_R-130){v.x=WORLD_R-130;v.v=0}
   // steering (depth)
@@ -331,7 +482,7 @@ function driveVeh(v,dt,isTruck,active){
   if(!onDeck)v.z=Math.max(ZMIN,Math.min(ZMAX,v.z-sd*zr*dt));
   v.yaw+=((sd*Math.min(1,0.3+Math.abs(v.v)/150))-(v.yaw||0))*Math.min(1,dt*5);
   // jump
-  if(v.jy>0||v.jv>0){v.jv-=1100*dt;v.jy+=v.jv*dt;if(v.jy<=0){v.jy=0;v.jv=0}}
+  airStep(v,dt,true);
 }
 function update(dt){
   T+=dt;
@@ -349,23 +500,27 @@ function update(dt){
     truckPose();
     const prevX=camper.x;
     if(camper.hitched){
-      camper.z+=(truck.z-camper.z)*Math.min(1,dt*(0.6+Math.abs(truck.v)/90));
+      const tv=camper.tow==='atv'?atv:truck;camper.z+=(tv.z-camper.z)*Math.min(1,dt*(0.6+Math.abs(tv.v)/90));
     }
     camperPose();
     camper.rot+=(camper.x-prevX)/20;
     atvSurface(dt);
     if(camper.lift>0&&camper.hitched)camper.lift=Math.max(0,camper.lift-dt*2.2);
     if(!camper.hitched&&camper.lift<1)camper.lift=Math.min(1,camper.lift+dt*3);
-    if(!camper.hitched&&camper.cool<=0&&aligned()&&Math.abs(truck.v)<90)hook();
+    if(!camper.hitched&&camper.cool<=0&&aligned()&&Math.abs(vehOf(mode).v)<150)hook(mode);
+    if(!util.tow&&(util.cool||0)<=0&&utilLined(26,0.2)&&Math.abs(atv.v)<150)hookUtil();
+    if(util.cool>0)util.cool-=dt;
     if(mode==='foot'){
       const d=K.r-K.l, sd=K.u-K.d;
-      cruz.x=Math.max(WORLD_L+40,Math.min(WORLD_R-40,cruz.x+d*170*dt));
+      {const cpx=cruz.x;cruz.x=Math.max(WORLD_L+40,Math.min(WORLD_R-40,cruz.x+d*170*dt));if(cruz.jy<=0.5)rampLaunch(cruz,cpx,d*170,0.3)}
       cruz.z=Math.max(ZMIN,Math.min(ZMAX,cruz.z-sd*0.8*dt));
       if(d)cruz.face=d;cruz.walk+=(Math.abs(d)+Math.abs(sd))*dt*10;
       if(cruz.jy>0||cruz.jv>0){cruz.jv-=1100*dt;cruz.jy+=cruz.jv*dt;if(cruz.jy<=0){cruz.jy=0;cruz.jv=0}}
     }
+    updateMax(dt);
     for(const f of friends){
       if(f.wave>0)f.wave-=dt;
+      if(f.name==='Max'&&maxTruck.state!=='idle')continue;
       if(f.follow>0&&mode==='foot'){f.follow-=dt;const tx=cruz.x-cruz.face*60;f.x+=(tx-f.x)*Math.min(1,dt*2.5);f.z+=(cruz.z-f.z)*Math.min(1,dt*2)}
       else{f.x+=(f.hx-f.x)*Math.min(1,dt*0.8);f.z+=(f.hz-f.z)*Math.min(1,dt*0.8)}
     }
@@ -373,6 +528,7 @@ function update(dt){
   for(const p of confetti){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy-=500*dt;p.life-=dt}
   confetti=confetti.filter(p=>p.life>0);
   for(const p of pops)p.t+=dt;pops=pops.filter(p=>p.t<0.5);
+  for(const p of puffs)p.t+=dt;puffs=puffs.filter(p=>p.t<0.55);
   camX+=(focusX()+ (mode==='foot'?0:Math.sign(vehOf(mode)?.v||0)*60) - camX)*Math.min(1,dt*3);
   zoom+=(CAMS[camMode].z-zoom)*Math.min(1,dt*4);
   updateButtons();
@@ -380,7 +536,7 @@ function update(dt){
 function setB(id,show,label){const e=$(id);e.classList.toggle('hide',!show);if(label&&e.textContent!==label)e.textContent=label}
 function updateButtons(){
   const inside=mode==='house'||mode==='camperIn';
-  setB('H',mode==='truck',camper.hitched?'UNHOOK ⛓':'HITCH 🔗');
+  setB('H',mode==='truck'||mode==='atv',vehTowing(mode)?'UNHOOK ⛓':'HITCH 🔗');
   setB('S',mode==='truck'||mode==='atv',mode==='truck'?'ATV 🏍️':'TRUCK 🛻');
   const nv=mode==='foot'&&(nearVeh(truck)||nearVeh(atv));
   setB('E',mode==='truck'||mode==='atv'||nv,mode==='foot'?'IN 🛻':'OUT 👟');
@@ -438,7 +594,7 @@ function drawTruckLocal(){
   ctx.fillStyle='#163e9c';ctx.fillRect(-112,-72,104,6);
   // hitch ball in middle of bed
   ctx.fillStyle='#555';ctx.fillRect(BALL_LX-4,-74,8,6);
-  ctx.beginPath();ctx.arc(BALL_LX,-BALL_LY-4,8,0,Math.PI*2);ctx.fillStyle=camper.hitched?'#16a34a':'#ffd400';ctx.fill();ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.stroke();
+  ctx.beginPath();ctx.arc(BALL_LX,-BALL_LY-4,8,0,Math.PI*2);ctx.fillStyle=camper.tow==='truck'?'#16a34a':'#ffd400';ctx.fill();ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.stroke();
   // cab
   ctx.fillStyle='#2a6cf0';rr(-4,-124,78,56,12);ctx.fill();ctx.strokeStyle='#1a1a40';ctx.lineWidth=3;ctx.stroke();
   ctx.fillStyle='#bfe8ff';rr(26,-116,40,30,6);ctx.fill();
@@ -497,26 +653,65 @@ function drawAtvLocal(){
   }
   ctx.restore();
   drawWheel(34,-15,15,atv.rot,'#fff',atv.steer);
+  // rear hitch: low receiver ball + tall gooseneck post
+  ctx.strokeStyle='#374151';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-48,-30);ctx.lineTo(ATV_HX,-24);ctx.moveTo(-46,-44);ctx.lineTo(ATV_HX,-COUP_LY+4);ctx.stroke();
+  ctx.fillStyle=util.tow==='atv'?'#16a34a':'#ffd400';ctx.beginPath();ctx.arc(ATV_HX,-26,4.5,0,7);ctx.fill();
+  ctx.fillStyle=camper.tow==='atv'?'#16a34a':'#ffd400';ctx.beginPath();ctx.arc(ATV_HX,-COUP_LY-2,6,0,7);ctx.fill();ctx.strokeStyle='#333';ctx.lineWidth=1.5;ctx.stroke();
 }
 function placeVeh(x,y,z,ang,yaw,k){
   ctx.translate(sx(x),gy(z)-y*S);
   ctx.transform(1,-yaw*0.07,0,1,0,0);
   ctx.scale(k*(1-Math.abs(yaw)*0.05),k);ctx.rotate(-ang);
 }
-function drawTruck(){ctx.save();placeVeh(truck.x,truck.by,truck.z,truck.ang,truck.yaw||0,kz(truck.z));
-  ctx.fillStyle='rgba(0,0,0,.18)';ctx.beginPath();ctx.ellipse(0,truck.jy*1,120,8,0,0,7);ctx.fill();drawTruckLocal();ctx.restore()}
-function drawAtv(){ctx.save();placeVeh(atv.x,(atv.y||th(atv.x))+atv.jy,atv.z,atv.a||0,onDeck()?0:(atv.yaw||0),onDeck()&&camper.hitched?kz(truck.z):kz(atv.z));drawAtvLocal();ctx.restore()}
+function vehMats(){
+  ctx.save();placeVeh(truck.x,truck.by,truck.z,truck.ang,truck.yaw||0,kz(truck.z));truck.mat=ctx.getTransform();ctx.restore();
+  ctx.save();placeVeh(atv.x,(atv.y||th(atv.x))+atv.jy,atv.z,atv.a||0,onDeck()?0:(atv.yaw||0),onDeck()&&camper.hitched?kz(towerZ()):kz(atv.z));atv.mat=ctx.getTransform();ctx.restore();
+  ctx.save();const k=kz(maxTruck.z)*0.85;ctx.translate(sx(maxTruck.x),gy(maxTruck.z)-maxTruck.by*S);ctx.scale(k,k);ctx.rotate(-maxTruck.ang);maxTruck.mat=ctx.getTransform();ctx.restore();
+}
+function snapTo(M,lx,ly,tm,bx,by){ // shift current transform so local (lx,ly) lands on tower's (bx,by)
+  if(!tm)return;const P=M.transformPoint(new DOMPoint(lx,ly)),D=tm.transformPoint(new DOMPoint(bx,by));
+  ctx.setTransform(new DOMMatrix().translate(D.x-P.x,D.y-P.y).multiply(M));
+}
+function drawTruck(){ctx.save();placeVeh(truck.x,truck.by,truck.z,truck.ang,truck.yaw||0,kz(truck.z));truck.mat=ctx.getTransform();
+  ctx.fillStyle='rgba(0,0,0,.18)';ctx.beginPath();ctx.ellipse(0,truck.jy*1,120,8,0,0,7);ctx.fill();drawTruckLocal();if(mode==='truck')drawCabButton();ctx.restore()}
+// CAB_HITCH_BUTTON_V4: round hitch button in the truck cab window
+const CAB_BTN={x:13,y:-100,r:13};
+const ATV_BTN={x:-38,y:-66,r:11};
+function drawCabButton(){drawVehButton(CAB_BTN,vehTowing('truck'))}
+function drawVehButton(B,on){
+  const pulse=on?1+0.13*Math.sin(T*6):1;
+  ctx.save();ctx.translate(B.x,B.y);ctx.scale(pulse,pulse);ctx.scale(B.r/13,B.r/13);
+  if(on){ctx.globalAlpha=0.35+0.25*Math.sin(T*6);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,0,19,0,7);ctx.fill();ctx.globalAlpha=1}
+  ctx.fillStyle=on?'#ef4444':'#ffd400';ctx.beginPath();ctx.arc(0,0,13,0,7);ctx.fill();
+  ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle=on?'#fff':'#1a1a40';ctx.lineWidth=2.6;
+  const gap=on?0:2.5;
+  ctx.beginPath();ctx.ellipse(-3.5-gap,0,5.5,3.6,-0.6,0,7);ctx.stroke();
+  ctx.beginPath();ctx.ellipse(3.5+gap,0,5.5,3.6,-0.6,0,7);ctx.stroke();
+  ctx.restore();
+}
+function cabScreen(){const atvM=mode==='atv',M=atvM?atv.mat:truck.mat,B=atvM?ATV_BTN:CAB_BTN;if(!M)return null;const p=M.transformPoint(new DOMPoint(B.x,B.y));const q=M.transformPoint(new DOMPoint(B.x+B.r,B.y));return{x:p.x/dpr,y:p.y/dpr,r:Math.hypot(q.x-p.x,q.y-p.y)/dpr}}
+function cabTap(cx,cy){
+  if(!started||(mode!=='truck'&&mode!=='atv'))return false;
+  const c=cabScreen();if(!c)return false;
+  if(Math.hypot(cx-c.x,cy-c.y)>Math.max(30,c.r*2.6))return false;
+  const was=camper.hitched;hitchToggle();
+  if(!was&&camper.hitched)popAt(COUP_LX,-COUP_LY);
+  return true;
+}
+function drawAtv(){ctx.save();placeVeh(atv.x,(atv.y||th(atv.x))+atv.jy,atv.z,atv.a||0,onDeck()?0:(atv.yaw||0),onDeck()&&camper.hitched?kz(towerZ()):kz(atv.z));atv.mat=ctx.getTransform();drawAtvLocal();if(mode==='atv')drawVehButton(ATV_BTN,vehTowing('atv'));ctx.restore()}
 function drawCamper(){
-  const k=camper.hitched?kz(truck.z):kz(camper.z);
+  const k=camper.hitched?kz(towerZ()):kz(camper.z);
   const ax=sx(camper.x), ay=gy(camper.z)-th(camper.x)*S;
   ctx.save();ctx.translate(ax,ay);
   if(camper.hitched){
-    const dzy=gy(truck.z)-gy(camper.z);
+    const dzy=gy(towerZ())-gy(camper.z);
     const shear=dzy/(COUP_LX*k*Math.cos(camper.ang)+1e-3);
     ctx.transform(1,shear,0,1,0,0);
-    ctx.scale(1-Math.min(0.12,Math.abs(truck.z-camper.z)*0.5),1);
+    ctx.scale(1-Math.min(0.12,Math.abs(towerZ()-camper.z)*0.5),1);
   }
   ctx.scale(k,k);ctx.rotate(-camper.ang);
+  if(camper.hitched){if(camper.tow==='atv')snapTo(ctx.getTransform(),COUP_LX,-COUP_LY-4,atv.mat,ATV_HX,-COUP_LY-2);else snapTo(ctx.getTransform(),COUP_LX,-COUP_LY-4,truck.mat,BALL_LX,-BALL_LY-4)}
   camper.mat=ctx.getTransform();
   drawCamperLocal();ctx.restore();
 }
@@ -547,15 +742,16 @@ function drawGround(){
   const step=10;
   for(let x=x0;x<x1;x+=step){
     const wx=camX+(x-W/2)/S, wx2=camX+(x+step-W/2)/S;
-    const h1=th(wx)*S,h2=th(wx2)*S, dirt=wx>HILL0-30;
-    ctx.fillStyle=dirt?'#b7793f':'#6b7280';
+    const h1=th(wx)*S,h2=th(wx2)*S, dirt=isDirt(wx), rp=rampH(wx)>0;
+    ctx.fillStyle=rp?(Math.floor(wx/18)%2?'#f59e0b':'#fbbf24'):dirt?'#b7793f':'#6b7280';
     ctx.beginPath();ctx.moveTo(x,gy(-0.06)-h1);ctx.lineTo(x+step+0.5,gy(-0.06)-h2);ctx.lineTo(x+step+0.5,gy(1.06)-h2);ctx.lineTo(x,gy(1.06)-h1);ctx.fill();
     ctx.fillStyle=dirt?'#8a5a2b':'#4b5563';ctx.fillRect(x,gy(1.06)-h1,step+0.5,Math.max(10,h1)+8);
+    if(dirt&&!rp){ctx.fillStyle='rgba(90,55,25,.45)';ctx.fillRect(x,gy(0.3)-h1,step+0.5,3);ctx.fillRect(x,gy(0.7)-h1,step+0.5,3)}
+    if(!dirt&&!rp&&Math.floor((wx+10000)/46)%2===0){ctx.fillStyle='#ffd400';ctx.fillRect(x,gy(0.5)-2,step+0.5,4)}
     if(dirt&&Math.floor(wx/37)%3===0){ctx.fillStyle='#6b4423';ctx.beginPath();ctx.arc(x,gy(0.5)-h1+ (Math.floor(wx)%7)*3,3,0,7);ctx.fill()}
   }
   // center dash on road
-  ctx.strokeStyle='#ffd400';ctx.lineWidth=4;ctx.setLineDash([24,22]);ctx.lineDashOffset=camX*S;
-  ctx.beginPath();ctx.moveTo(x0,gy(0.5));ctx.lineTo(Math.min(x1,sx(HILL0-40)),gy(0.5));ctx.stroke();ctx.setLineDash([]);
+  for(const r of RAMPS){const X=sx(r.x-r.len*0.5);if(X>x0-50&&X<x1+50){ctx.fillStyle='#fff';ctx.font='900 '+Math.round(16*S)+'px sans-serif';ctx.textAlign='center';ctx.fillText('➚ JUMP',X,gy(-0.12)-(th(r.x-r.len*0.5)+r.h)*S)}}
   // sign
   const sxp=sx(HILL0-60),sy=gy(-0.1);ctx.fillStyle='#8b5a2b';ctx.fillRect(sxp-3,sy-70*S,6,70*S);ctx.fillStyle='#f97316';rr(sxp-50*S,sy-100*S,100*S,36*S,6);ctx.fill();
   ctx.fillStyle='#fff';ctx.font='900 '+Math.round(14*S)+'px sans-serif';ctx.textAlign='center';ctx.fillText('⛰ OFF-ROAD',sxp,sy-77*S);
@@ -611,17 +807,20 @@ function draw(){
   if(mode==='house'||mode==='camperIn'){drawInterior();drawHud();return}
   drawSky();
   const fz=focusZ(), fy=gy(fz);
-  ctx.save();ctx.translate(W/2,fy);ctx.scale(zoom,zoom);ctx.translate(-W/2,-fy);
+  ctx.save();ctx.translate(W/2,fy);ctx.scale(zoom,zoom);ctx.translate(-W/2,-fy);view=ctx.getTransform();
   drawGround();
-  drawTree(-420,-0.2,110);drawTree(-40,-0.25,90);drawTree(560,-0.25,120);drawTree(1500,-0.25,100);
+  drawTree(-420,-0.2,110);drawTree(-40,-0.25,90);drawTree(560,-0.25,120);drawTree(1500,-0.25,100);drawTree(-600,-0.2,100);
   drawHouse();
   const ents=[];
-  for(const f of friends)ents.push({z:f.z,d:()=>{const k=kz(f.z);drawKid(sx(f.x),gy(f.z)-th(f.x)*S,k,f.hair,f.shirt,cruz.x<f.x?-1:1,f.follow>0?T*8:0,f.wave,f.name.toUpperCase())}});
-  ents.push({z:camper.hitched?Math.min(camper.z,truck.z)-0.001:camper.z,d:drawCamper});
+  ents.push({z:util.z-0.0004,d:drawUtil});ents.push({z:maxTruck.z-0.0002,d:drawMaxTruck});
+  for(const f of friends)if(!(f.name==='Max'&&!(maxTruck.state==='idle'||maxTruck.state==='walk')))ents.push({z:f.z,d:()=>{const k=kz(f.z);drawKid(sx(f.x),gy(f.z)-th(f.x)*S,k,f.hair,f.shirt,cruz.x<f.x?-1:1,f.follow>0?T*8:0,f.wave,f.name.toUpperCase())}});
+  ents.push({z:camper.hitched?Math.min(camper.z,towerZ())-0.001:camper.z,d:drawCamper});
   ents.push({z:truck.z,d:drawTruck});
-  ents.push({z:onDeck()?(camper.hitched?Math.min(camper.z,truck.z):camper.z)-0.0005:atv.z+0.0005,d:drawAtv});
+  ents.push({z:onDeck()?(camper.hitched?Math.min(camper.z,towerZ()):camper.z)-0.0005:atv.z+0.0005,d:drawAtv});
   if(mode==='foot')ents.push({z:cruz.z+0.002,d:drawCruz});
+  vehMats();
   ents.sort((a,b)=>a.z-b.z);for(const e of ents)e.d();
+  for(const p of puffs){ctx.globalAlpha=Math.max(0,0.55-p.t);ctx.fillStyle='#d6b48a';ctx.beginPath();ctx.arc(sx(p.x),gy(p.z)-(p.y+8+p.t*30)*S,(p.r+p.t*22)*S,0,7);ctx.fill()}ctx.globalAlpha=1;
   for(const p of pops){const r=(10+p.t*120)*kz(p.z);ctx.globalAlpha=Math.max(0,1-p.t*2);ctx.strokeStyle='#ffd400';ctx.lineWidth=5;ctx.beginPath();ctx.arc(sx(p.x),gy(p.z)-p.y*S,r,0,7);ctx.stroke();ctx.fillStyle='#fff';ctx.font='900 '+Math.round(22*S)+'px sans-serif';ctx.textAlign='center';ctx.fillText('POP!',sx(p.x),gy(p.z)-p.y*S-r-4);ctx.globalAlpha=1}
   for(const p of confetti){ctx.globalAlpha=Math.max(0,Math.min(1,p.life));ctx.fillStyle=p.c;ctx.fillRect(sx(p.x),gy(p.z)-p.y*S,p.sz,p.sz);ctx.globalAlpha=1}
   if(bubbleT>0&&talkWho&&talkWho!==pip)bubble(sx(talkWho.x),gy(talkWho.z)-th(talkWho.x)*S-115*kz(talkWho.z),bubbleTxt);
@@ -644,9 +843,9 @@ function loop(now){
   draw();requestAnimationFrame(loop);
 }
 // start already hitched
-truckPose();camper.x=truck.ball.x-COUP_LX;camper.z=truck.z;camperPose();camper.lift=0;atvSurface(0);
+truckPose();camper.x=truck.ball.x-COUP_LX;camper.z=truck.z;camperPose();camper.lift=0;atvSurface(0);mtPose();
 window.__game={truck,atv,camper,cruz,friends,pip,K,get mode(){return mode},set mode(m){mode=m},get camMode(){return camMode},get zoom(){return zoom},
-  camperTap,camperScreen,camperHitLocal,onDeck,hitchToggle,hop,switchV,enter,exitIn,jump,camCycle,talkTo,nearestFriend,hitchDist,aligned,th,HILL0,HOUSE_DOOR,camperDoorX,nearDoor,start};
+  RAMPS,hookUtil,unhookUtil,utilLined,utilDist,atvBall,utilTap,cabTap,cabScreen,maxTap,maxScreen,maxCommand,maxTruck,util,get viewMat(){return view},camperTap,camperScreen,camperHitLocal,onDeck,hitchToggle,hop,switchV,enter,exitIn,jump,camCycle,talkTo,nearestFriend,hitchDist,aligned,th,HILL0,HOUSE_DOOR,camperDoorX,nearDoor,start};
 requestAnimationFrame(loop);
 })();
 
