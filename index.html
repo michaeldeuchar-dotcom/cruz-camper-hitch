@@ -39,6 +39,7 @@ body.overlay .pad{display:none!important}
 <body class="overlay">
 <!-- STEER_LANES_UPDOWN_V1 -->
 <!-- GOOSENECK_ATV_HOUSE_V2 -->
+<!-- CAMPER_TAP_UNHOOK_V3 -->
 <canvas id="c"></canvas>
 <div id="hud"></div>
 <div class="pad" id="cp"><div class="btn" id="C">CAM 🎥</div></div>
@@ -151,13 +152,41 @@ function hook(){
 }
 function hitchToggle(){
   if(mode!=='truck'){say('Get in the truck first! 🛻');return}
-  if(camper.hitched){
-    camper.hitched=false;camper.lift=1;camper.cool=1.2;camper.ang=0;
-    say('Unhooked! Camper parked. 👍');return;
-  }
+  if(camper.hitched){unhookCamper();return}
   if(hitchDist()<40&&Math.abs(truck.z-camper.z)<0.3){hook()}
   else say('Back the bed ball under the gooseneck! 🔗');
 }
+// CAMPER_TAP_UNHOOK_V3: tap the camper itself to unhook (or hook when lined up)
+let pops=[];
+function popAt(lx,ly){
+  if(!camper.mat)return;
+  const c=Math.cos(camper.ang),s=Math.sin(camper.ang);
+  const wx=camper.x+lx*c+ly*s, wy=th(camper.x)+lx*s-ly*c;
+  pops.push({x:wx,y:wy,z:camper.z,t:0});
+  for(let i=0;i<22;i++)confetti.push({x:wx,y:wy,vx:(Math.random()-0.5)*300,vy:120+Math.random()*260,life:0.8+Math.random()*0.7,c:['#ffd400','#fff','#7dd3fc','#ff4d6d'][i%4],sz:4+Math.random()*5,z:camper.z});
+}
+function unhookCamper(){
+  camper.hitched=false;camper.lift=1;camper.cool=1.2;camper.ang=0;
+  say('Unhooked! Camper parked. 👍');
+  popAt(COUP_LX,-COUP_LY-14);
+}
+const CAMPER_HIT=[[-150,-140,82,-28],[70,-140,152,-102],[96,-128,COUP_LX+16,-COUP_LY-30+40],[-265,-64,-150,-20],[-50,-40,40,0]];
+function camperHitLocal(clientX,clientY){
+  if(!camper.mat)return null;
+  const p=camper.mat.inverse().transformPoint(new DOMPoint(clientX*dpr,clientY*dpr));
+  const pad=14;
+  for(const b of CAMPER_HIT)if(p.x>=b[0]-pad&&p.x<=b[2]+pad&&p.y>=b[1]-pad&&p.y<=b[3]+pad)return p;
+  return null;
+}
+function camperTap(clientX,clientY){
+  if(!started||mode==='house'||mode==='camperIn')return false;
+  if(!camperHitLocal(clientX,clientY))return false;
+  if(camper.hitched){unhookCamper();return true}
+  if(mode==='truck'&&hitchDist()<40&&Math.abs(truck.z-camper.z)<0.3){hook();return true}
+  popAt(0,-90);say(mode==='truck'?'Back the bed ball under the gooseneck! 🔗':'Hop in the truck to hook up! 🛻');return true;
+}
+canvas.addEventListener('pointerdown',ev=>{ev.preventDefault();camperTap(ev.clientX,ev.clientY)});
+function camperScreen(lx,ly){if(!camper.mat)return null;const p=camper.mat.transformPoint(new DOMPoint(lx,ly));return{x:p.x/dpr,y:p.y/dpr}}
 function nearVeh(v){return Math.abs(cruz.x-v.x)<100&&Math.abs(cruz.z-v.z)<0.35}
 function hop(){
   if(mode==='truck'||mode==='atv'){
@@ -343,6 +372,7 @@ function update(dt){
   }
   for(const p of confetti){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy-=500*dt;p.life-=dt}
   confetti=confetti.filter(p=>p.life>0);
+  for(const p of pops)p.t+=dt;pops=pops.filter(p=>p.t<0.5);
   camX+=(focusX()+ (mode==='foot'?0:Math.sign(vehOf(mode)?.v||0)*60) - camX)*Math.min(1,dt*3);
   zoom+=(CAMS[camMode].z-zoom)*Math.min(1,dt*4);
   updateButtons();
@@ -487,6 +517,7 @@ function drawCamper(){
     ctx.scale(1-Math.min(0.12,Math.abs(truck.z-camper.z)*0.5),1);
   }
   ctx.scale(k,k);ctx.rotate(-camper.ang);
+  camper.mat=ctx.getTransform();
   drawCamperLocal();ctx.restore();
 }
 function drawCruz(){const k=kz(cruz.z);drawKid(sx(cruz.x),gy(cruz.z)-(th(cruz.x)+cruz.jy)*S,k,'#ffd400','#e33',cruz.face,cruz.walk,0,'CRUZ')}
@@ -591,6 +622,7 @@ function draw(){
   ents.push({z:onDeck()?(camper.hitched?Math.min(camper.z,truck.z):camper.z)-0.0005:atv.z+0.0005,d:drawAtv});
   if(mode==='foot')ents.push({z:cruz.z+0.002,d:drawCruz});
   ents.sort((a,b)=>a.z-b.z);for(const e of ents)e.d();
+  for(const p of pops){const r=(10+p.t*120)*kz(p.z);ctx.globalAlpha=Math.max(0,1-p.t*2);ctx.strokeStyle='#ffd400';ctx.lineWidth=5;ctx.beginPath();ctx.arc(sx(p.x),gy(p.z)-p.y*S,r,0,7);ctx.stroke();ctx.fillStyle='#fff';ctx.font='900 '+Math.round(22*S)+'px sans-serif';ctx.textAlign='center';ctx.fillText('POP!',sx(p.x),gy(p.z)-p.y*S-r-4);ctx.globalAlpha=1}
   for(const p of confetti){ctx.globalAlpha=Math.max(0,Math.min(1,p.life));ctx.fillStyle=p.c;ctx.fillRect(sx(p.x),gy(p.z)-p.y*S,p.sz,p.sz);ctx.globalAlpha=1}
   if(bubbleT>0&&talkWho&&talkWho!==pip)bubble(sx(talkWho.x),gy(talkWho.z)-th(talkWho.x)*S-115*kz(talkWho.z),bubbleTxt);
   ctx.restore();
@@ -614,7 +646,7 @@ function loop(now){
 // start already hitched
 truckPose();camper.x=truck.ball.x-COUP_LX;camper.z=truck.z;camperPose();camper.lift=0;atvSurface(0);
 window.__game={truck,atv,camper,cruz,friends,pip,K,get mode(){return mode},set mode(m){mode=m},get camMode(){return camMode},get zoom(){return zoom},
-  onDeck,hitchToggle,hop,switchV,enter,exitIn,jump,camCycle,talkTo,nearestFriend,hitchDist,aligned,th,HILL0,HOUSE_DOOR,camperDoorX,nearDoor,start};
+  camperTap,camperScreen,camperHitLocal,onDeck,hitchToggle,hop,switchV,enter,exitIn,jump,camCycle,talkTo,nearestFriend,hitchDist,aligned,th,HILL0,HOUSE_DOOR,camperDoorX,nearDoor,start};
 requestAnimationFrame(loop);
 })();
 
